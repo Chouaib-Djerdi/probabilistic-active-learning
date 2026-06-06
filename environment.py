@@ -46,7 +46,7 @@ class ScalarFieldEnvironment:
         for _ in range(n_gaussians):
             cx, cy = self.rng.uniform(0.0, 1.0, size=2)   # random center
             amp    = self.rng.uniform(0.5, 1.5)            # random amplitude
-            width  = self.rng.uniform(0.1, 0.3)            # random spread
+            width  = self.rng.uniform(0.05, 0.15)           # random spread
 
             # Evaluate this Gaussian bump over the entire grid.
             field += amp * np.exp(

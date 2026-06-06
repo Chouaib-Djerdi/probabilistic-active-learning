@@ -24,7 +24,7 @@ class GPModel:
         """
         # Bounds keep the optimizer from collapsing length_scale to near-zero, which would
         # prevent observations from propagating spatial information to neighbouring cells.
-        kernel = RBF(length_scale=0.3, length_scale_bounds=(0.1, 1.0))
+        kernel = RBF(length_scale=0.1, length_scale_bounds=(0.05, 0.5))
 
         self.gp = GaussianProcessRegressor(
             kernel=kernel,
