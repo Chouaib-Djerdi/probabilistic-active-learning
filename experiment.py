@@ -69,6 +69,10 @@ def run_single_episode(agent_class, agent_kwargs, seed):
 
     steps_to_coverage = config.N_STEPS  # pessimistic default: target never reached
     cumulative_dist   = 0.0
+    gp_snapshots      = {}             # keyed by 1-indexed step number
+
+    # Steps at which to freeze a full GP state snapshot (mean map, uncertainty map, path).
+    _SNAPSHOT_STEPS = {25, 100, config.N_STEPS}
 
     for step in range(config.N_STEPS):
         prev_pos = agent.current_position.copy()  # snapshot before move
@@ -95,6 +99,14 @@ def run_single_episode(agent_class, agent_kwargs, seed):
                 and coverage_curve[step] >= config.COVERAGE_TARGET):
             steps_to_coverage = step + 1  # 1-indexed: "reached after N observations"
 
+        # Freeze a GP state snapshot at the designated steps (1-indexed).
+        if (step + 1) in _SNAPSHOT_STEPS:
+            gp_snapshots[step + 1] = {
+                'mean_map':        gp.get_mean_map(all_coords, config.GRID_SIZE),
+                'uncertainty_map': gp.get_uncertainty_map(all_coords, config.GRID_SIZE),
+                'path':            agent.get_path().copy(),
+            }
+
     return {
         'uncertainty':            uncertainty_curve,
         'coverage':               coverage_curve,
@@ -104,6 +116,7 @@ def run_single_episode(agent_class, agent_kwargs, seed):
         'final_mean_map':         gp.get_mean_map(all_coords, config.GRID_SIZE),
         'final_uncertainty_map':  gp.get_uncertainty_map(all_coords, config.GRID_SIZE),
         'path':                   agent.get_path(),
+        'gp_snapshots':           gp_snapshots,
         'seed':                   seed,
     }
 
