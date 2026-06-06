@@ -109,10 +109,15 @@ class GPModel:
             # Flat prior — every location is equally plausible.
             return np.random.uniform(0.0, 1.0, size=len(coords))
 
-        # sample_y returns (n_coords, n_samples); random_state=None gives a
-        # fresh independent draw on every call, which is required for Thompson Sampling.
-        samples = self.gp.sample_y(coords, n_samples=1, random_state=None)
-        return samples[:, 0]   # squeeze from (n_coords, 1) to (n_coords,)
+        # Marginal posterior sample: mu + eps * sigma, eps ~ N(0,1) per location.
+        # This avoids the O(N³) Cholesky factorisation that gp.sample_y requires
+        # when sampling from the full joint posterior over N=grid_size² points.
+        # For argmax-based selection the marginal approximation is sufficient:
+        # uncertain locations still receive large random offsets, producing the
+        # same implicit exploration bonus as a joint sample would.
+        mean, std = self.gp.predict(coords, return_std=True)
+        eps = np.random.standard_normal(len(coords))  # independent noise per location
+        return mean + eps * std
 
     # ------------------------------------------------------------------
     # Map helpers (convenience wrappers for visualisation and metrics)
