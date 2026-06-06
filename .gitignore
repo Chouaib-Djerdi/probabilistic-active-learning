@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.env
+venv/
+.venv/
+results/*.png
+results/*.gif
+results/*.npy
+*.egg-info/
+.DS_Store
+.idea/
+.vscode/
