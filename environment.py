@@ -64,24 +64,26 @@ class ScalarFieldEnvironment:
     # ------------------------------------------------------------------
 
     def observe(self, coord):
-        """Query the field at the grid point nearest to ``coord``.
+        """Query the field at a grid coordinate and return a noisy reading.
 
-        The agent receives a noisy reading; the noiseless true value is
-        returned as a second output for logging and diagnostics only — the
-        agent must never use it for decision-making.
+        ``coord`` must be an exact element of ``get_all_coords()``; the agent
+        always selects from the discrete grid, so no snapping is required.
+        The noiseless true value is returned as a second output for logging
+        and diagnostics only — the agent must never use it for decision-making.
 
         Args:
-            coord (np.ndarray): Desired query location, shape (2,), in [0,1]².
+            coord (np.ndarray): Grid coordinate to query, shape (2,). Must be
+                                 an exact point from ``get_all_coords()``.
 
         Returns:
             tuple:
                 noisy_obs (float): True field value plus zero-mean Gaussian
                                    noise with std=``noise_std``.
-                true_val  (float): Noiseless field value at the snapped point.
+                true_val  (float): Noiseless field value at ``coord``.
         """
-        idx      = self._nearest_index(coord)          # flat index into grid
+        idx      = self._coord_to_index(coord)           # O(1) direct lookup
         true_val = float(self.flat_field[idx])
-        noise    = self.rng.normal(0.0, self.noise_std) # single noise sample
+        noise    = self.rng.normal(0.0, self.noise_std)  # single noise sample
         return true_val + noise, true_val
 
     def get_all_coords(self):
@@ -106,41 +108,32 @@ class ScalarFieldEnvironment:
         """
         return self.true_field
 
-    def get_nearest_coord(self, coord):
-        """Snap an arbitrary coordinate to the nearest lattice point.
-
-        Useful for ensuring candidate coordinates are valid grid positions
-        before passing them to the GP or the environment.
-
-        Args:
-            coord (np.ndarray): Continuous query location, shape (2,).
-
-        Returns:
-            np.ndarray: Coordinates of the nearest grid point, shape (2,).
-        """
-        idx = self._nearest_index(coord)
-        return self.grid_coords[idx]
-
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
 
-    def _nearest_index(self, coord):
-        """Return the flat index of the grid point closest to ``coord``.
+    def _coord_to_index(self, coord):
+        """Convert a grid coordinate to its flat index in O(1).
+
+        Relies on the regular spacing of ``np.linspace(0, 1, grid_size)``:
+        multiplying by (grid_size - 1) and rounding recovers the integer
+        row/column indices exactly for any coordinate that came from the grid.
 
         Args:
-            coord (np.ndarray): Query location, shape (2,).
+            coord (np.ndarray): Grid coordinate, shape (2,).
 
         Returns:
-            int: Index into ``self.grid_coords`` / ``self.flat_field``.
+            int: Flat index into ``self.grid_coords`` / ``self.flat_field``.
         """
-        # Euclidean distances from coord to every grid point; argmin is O(N).
-        dists = np.linalg.norm(self.grid_coords - coord, axis=1)
-        return int(np.argmin(dists))
+        n = self.grid_size - 1
+        # x maps to column j, y maps to row i (matches meshgrid convention).
+        j = int(round(coord[0] * n))  # column index
+        i = int(round(coord[1] * n))  # row index
+        return i * self.grid_size + j
 
 
 # ----------------------------------------------------------------------
-# Manual verification — run: python environment.py
+# Manual verification — run: python3 environment.py
 # ----------------------------------------------------------------------
 
 if __name__ == "__main__":
@@ -156,14 +149,15 @@ if __name__ == "__main__":
         seed=config.RANDOM_STATE,
     )
 
+    # Sample 5 coords directly from the grid (as the agent will do).
     rng = np.random.default_rng(0)
-    print("Five random observations (coord → noisy_obs, true_val):")
-    for _ in range(5):
-        coord = rng.uniform(0, 1, size=2)
+    all_coords = env.get_all_coords()
+    chosen = all_coords[rng.choice(len(all_coords), size=5, replace=False)]
+
+    print("Five random grid observations (coord → noisy_obs, true_val):")
+    for coord in chosen:
         noisy, true = env.observe(coord)
-        snapped = env.get_nearest_coord(coord)
-        print(f"  query={coord.round(3)}  snapped={snapped.round(3)}"
-              f"  true={true:.4f}  noisy={noisy:.4f}")
+        print(f"  coord={coord.round(3)}  true={true:.4f}  noisy={noisy:.4f}")
 
     # Plot the hidden field for visual inspection.
     fig, ax = plt.subplots(figsize=(6, 5))
