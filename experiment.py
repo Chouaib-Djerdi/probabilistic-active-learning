@@ -8,7 +8,12 @@ from tqdm import tqdm
 import config
 from environment import ScalarFieldEnvironment
 from gp_model import GPModel
-from agents import ThompsonSamplingAgent, GPUCBAgent, RandomAgent
+from agents import (
+    ThompsonSamplingAgent,
+    GPUCBAgent,
+    ExpectedImprovementAgent,
+    RandomAgent,
+)
 
 
 def run_single_episode(agent_class, agent_kwargs, seed):
@@ -196,6 +201,7 @@ def run_all_experiments():
     agent_configs = [
         (ThompsonSamplingAgent, 'ThompsonSampling', {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST}),
         (GPUCBAgent,            'GP_UCB',           {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST, 'kappa': 2.0}),
+        (ExpectedImprovementAgent, 'ExpectedImprovement', {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST, 'xi': 0.01}),
         # lambda_cost=0.0: a memoryless random agent has no notion of planned trajectory
         (RandomAgent,           'Random',           {**shared_kwargs, 'lambda_cost': 0.0}),
     ]

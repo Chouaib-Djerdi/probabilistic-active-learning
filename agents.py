@@ -3,6 +3,8 @@
 from abc import ABC, abstractmethod
 
 import numpy as np
+import math
+from scipy.stats import norm  
 
 import config
 
@@ -232,6 +234,56 @@ class GPUCBAgent(BaseAgent):
         return all_coords[np.argmax(adjusted)]
 
 
+# ======================================================================
+# Expected Improvement agent
+# ======================================================================
+
+
+class ExpectedImprovementAgent(BaseAgent):
+    """Active learning agent using the Expected Improvement acquisition."""
+
+    def __init__(self, environment, grid_size, lambda_cost, xi=0.01):
+        super().__init__(environment, grid_size, lambda_cost)
+        self.xi = xi
+
+    def select_next(self, all_coords, gp_model):
+        # If GP has no data yet, pick uniformly at random.
+        if gp_model.n_observations == 0:
+            idx = np.random.randint(len(all_coords))
+            return all_coords[idx]
+
+        mean, std = gp_model.predict(all_coords)
+
+        # Best observed (noisy) value so far.
+        f_best = max(gp_model.observed_values)
+
+        # Improvement over current best (minus xi).
+        imp = mean - f_best - self.xi
+
+        # Initialize EI to absolute zero for all locations
+        ei = np.zeros_like(mean)
+        
+        # Only compute math for coordinates where uncertainty exists (> 0)
+        mask = std > 1e-9 
+
+        # Calculate Z safely using the mask
+        Z = imp[mask] / std[mask]
+
+        # Use scipy.stats.norm for native, blistering fast vectorization
+        Phi = norm.cdf(Z)
+        phi = norm.pdf(Z)
+
+        # Apply the standard EI formula strictly inside the mask
+        ei[mask] = imp[mask] * Phi + std[mask] * phi
+        
+        # Ensure numerical rounding errors don't cause negative utilities
+        ei = np.maximum(ei, 0.0)
+
+        # Apply your cost-aware lambda penalty
+        adjusted = self._apply_movement_cost(ei, all_coords)
+        return all_coords[np.argmax(adjusted)]
+
+
 # ----------------------------------------------------------------------
 # Manual verification — run: python3 agents.py
 # ----------------------------------------------------------------------
@@ -254,6 +306,7 @@ if __name__ == "__main__":
         ("ThompsonSampling", ThompsonSamplingAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
         ("Random",           RandomAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
         ("GP-UCB",           GPUCBAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
+        ("ExpectedImprovement", ExpectedImprovementAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
     ]
 
     for name, agent in agents:
