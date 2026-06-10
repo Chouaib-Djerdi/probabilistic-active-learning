@@ -10,6 +10,10 @@ N_STEPS = 200           # maximum number of observation steps per episode
 N_SEEDS = 20            # number of independent runs (different random seeds)
 RANDOM_STATE = 42       # global random seed for reproducibility
 
+# --- GP backend ---
+GP_BACKEND = "gpytorch"     # belief-model implementation: "sklearn" or "gpytorch"
+GP_TIMING_VERBOSE = False   # if True, the gpytorch backend prints every per-update fit time
+
 # --- Decision policy ---
 LAMBDA_COST = 0.0       # movement cost disabled for primary experiment
 

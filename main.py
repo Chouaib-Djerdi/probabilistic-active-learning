@@ -35,6 +35,7 @@ import numpy as np
 import config
 from environment import ScalarFieldEnvironment
 from experiment import run_all_experiments
+from gp_factory import backend_device_description
 from plot import generate_all_figures
 
 
@@ -70,6 +71,7 @@ def _print_banner(n_steps):
     print("=" * width)
     print("  Probabilistic Active Learning — Experiment Runner")
     print("=" * width)
+    print(f"  {'GP backend / device':<28} {backend_device_description()}")
     print(f"  {'Grid size':<28} {config.GRID_SIZE} × {config.GRID_SIZE}"
           f"  ({config.GRID_SIZE ** 2} cells)")
     print(f"  {'Gaussians in field':<28} {config.N_GAUSSIANS}")
