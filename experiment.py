@@ -7,7 +7,7 @@ from tqdm import tqdm
 
 import config
 from environment import ScalarFieldEnvironment
-from gp_model import GPModel
+from gp_factory import make_gp_model
 from agents import ThompsonSamplingAgent, GPUCBAgent, RandomAgent
 
 
@@ -55,7 +55,7 @@ def run_single_episode(agent_class, agent_kwargs, seed):
         noise_std=config.NOISE_STD,
         seed=seed,
     )
-    gp    = GPModel()
+    gp    = make_gp_model()
     agent = agent_class(environment=env, **agent_kwargs)
 
     all_coords       = env.get_all_coords()        # (N, 2), fixed throughout the episode
