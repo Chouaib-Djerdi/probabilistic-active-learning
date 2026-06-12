@@ -6,72 +6,70 @@ import numpy as np
 from tqdm import tqdm
 
 import config
+import metrics
 from environment import ScalarFieldEnvironment
 from gp_factory import make_gp_model
-from agents import ThompsonSamplingAgent, GPUCBAgent, RandomAgent
+from agents import (
+    ThompsonSamplingAgent, GPUCBAgent, RandomAgent, MaxVarianceAgent,
+)
 
 
-def run_single_episode(agent_class, agent_kwargs, seed):
+def run_single_episode(agent_class, agent_kwargs, seed, width_range=None):
     """Run one active-learning episode and return per-step metrics.
 
     The episode proceeds for exactly ``config.N_STEPS`` steps.  At every step
     the agent picks the next grid point, moves to it, receives a noisy
-    observation, and the GP belief is updated.  Three scalar metrics are
-    recorded immediately after each GP update.
+    observation, and the GP belief is updated.  Reconstruction quality and
+    calibration metrics are recorded after each GP update.
 
     Args:
-        agent_class  (type):  One of ThompsonSamplingAgent, GPUCBAgent,
-                              or RandomAgent.
+        agent_class  (type):  Agent class to instantiate.
         agent_kwargs (dict):  Keyword arguments forwarded to the agent
                               constructor (must NOT include ``environment``
                               — it is created internally).
         seed         (int):   RNG seed controlling both the field layout and
                               the observation noise for this episode.
+        width_range  (tuple): (min, max) for Gaussian widths in the field.
+                              ``None`` uses the environment default (0.05, 0.15).
 
     Returns:
         dict: Contains the following keys:
 
-            * ``'uncertainty'``  – np.ndarray, shape (N_STEPS,): sum of
-              posterior std over every grid cell after each step.
-            * ``'coverage'``     – np.ndarray, shape (N_STEPS,): fraction of
-              cells with std < ``config.COVERAGE_THRESHOLD`` after each step.
-            * ``'distance'``     – np.ndarray, shape (N_STEPS,): cumulative
+            * ``'mae'``      – np.ndarray, shape (N_STEPS,): per-step MAE.
+            * ``'rmse'``     – np.ndarray, shape (N_STEPS,): per-step RMSE.
+            * ``'nlpd'``     – np.ndarray, shape (N_STEPS,): per-step NLPD.
+            * ``'distance'`` – np.ndarray, shape (N_STEPS,): cumulative
               Euclidean path length after each step.
-            * ``'reconstruction_error'`` – np.ndarray, shape (N_STEPS,): mean
-              absolute error between GP posterior mean and the true field,
-              both flattened to 1-D, after each step.
-            * ``'steps_to_coverage'`` – int: first step (1-indexed) at which
-              coverage >= ``config.COVERAGE_TARGET``; ``config.N_STEPS`` if
-              the target is never reached.
             * ``'final_mean_map'``        – np.ndarray, shape (G, G).
             * ``'final_uncertainty_map'`` – np.ndarray, shape (G, G).
             * ``'path'``   – np.ndarray, shape (N_STEPS + 1, 2).
             * ``'seed'``   – int: the seed used for this episode.
     """
     # --- Instantiate components ---
+    env_kwargs = {} if width_range is None else {'width_range': width_range}
     env = ScalarFieldEnvironment(
         grid_size=config.GRID_SIZE,
         n_gaussians=config.N_GAUSSIANS,
         noise_std=config.NOISE_STD,
         seed=seed,
+        **env_kwargs,
     )
     gp    = make_gp_model()
     agent = agent_class(environment=env, **agent_kwargs)
 
     all_coords       = env.get_all_coords()        # (N, 2), fixed throughout the episode
-    true_field_flat  = env.get_true_field().ravel() # (N,)  ground truth for MAE; never given to agent
+    true_field_flat  = env.get_true_field().ravel() # (N,)  ground truth; never given to agent
 
     # --- Per-step metric buffers ---
-    uncertainty_curve    = np.zeros(config.N_STEPS)
-    coverage_curve       = np.zeros(config.N_STEPS)
-    distance_curve       = np.zeros(config.N_STEPS)
-    reconstruction_curve = np.zeros(config.N_STEPS)
+    mae_curve      = np.zeros(config.N_STEPS)
+    rmse_curve     = np.zeros(config.N_STEPS)
+    nlpd_curve     = np.zeros(config.N_STEPS)
+    distance_curve = np.zeros(config.N_STEPS)
 
-    steps_to_coverage = config.N_STEPS  # pessimistic default: target never reached
-    cumulative_dist   = 0.0
-    gp_snapshots      = {}             # keyed by 1-indexed step number
+    cumulative_dist = 0.0
+    gp_snapshots    = {}             # keyed by 1-indexed step number
 
-    # Steps at which to freeze a full GP state snapshot (mean map, uncertainty map, path).
+    # Steps at which to freeze a full GP state snapshot.
     _SNAPSHOT_STEPS = {25, 100, config.N_STEPS}
 
     for step in range(config.N_STEPS):
@@ -82,22 +80,17 @@ def run_single_episode(agent_class, agent_kwargs, seed):
         agent.move(coord)
 
         # --- Observation and belief update ---
-        noisy_obs, _ = env.observe(coord)   # true value discarded — agent must not use it
+        noisy_obs, _ = env.observe(coord)
         gp.update(coord, noisy_obs)
 
         # --- Metrics (computed after GP update so they reflect the new belief) ---
         mean, std = gp.predict(all_coords)
 
-        uncertainty_curve[step]    = std.sum()                                    # total residual uncertainty
-        coverage_curve[step]       = np.mean(std < config.COVERAGE_THRESHOLD)     # fraction of resolved cells
-        cumulative_dist           += np.linalg.norm(coord - prev_pos)            # Euclidean step length
-        distance_curve[step]       = cumulative_dist
-        reconstruction_curve[step] = np.mean(np.abs(mean - true_field_flat))     # MAE vs ground truth
-
-        # Record the first step at which the coverage target is met.
-        if (steps_to_coverage == config.N_STEPS
-                and coverage_curve[step] >= config.COVERAGE_TARGET):
-            steps_to_coverage = step + 1  # 1-indexed: "reached after N observations"
+        mae_curve[step]      = metrics.compute_mae(mean, true_field_flat)
+        rmse_curve[step]     = metrics.compute_rmse(mean, true_field_flat)
+        nlpd_curve[step]     = metrics.compute_nlpd(mean, std, true_field_flat)
+        cumulative_dist     += np.linalg.norm(coord - prev_pos)
+        distance_curve[step] = cumulative_dist
 
         # Freeze a GP state snapshot at the designated steps (1-indexed).
         if (step + 1) in _SNAPSHOT_STEPS:
@@ -108,11 +101,10 @@ def run_single_episode(agent_class, agent_kwargs, seed):
             }
 
     return {
-        'uncertainty':            uncertainty_curve,
-        'coverage':               coverage_curve,
+        'mae':                    mae_curve,
+        'rmse':                   rmse_curve,
+        'nlpd':                   nlpd_curve,
         'distance':               distance_curve,
-        'reconstruction_error':   reconstruction_curve,
-        'steps_to_coverage':      steps_to_coverage,
         'final_mean_map':         gp.get_mean_map(all_coords, config.GRID_SIZE),
         'final_uncertainty_map':  gp.get_uncertainty_map(all_coords, config.GRID_SIZE),
         'path':                   agent.get_path(),
@@ -138,11 +130,10 @@ def run_experiment(agent_class, agent_name, agent_kwargs):
     Returns:
         dict: Summary statistics and raw episode results:
 
-            * ``'uncertainty_mean'`` / ``'uncertainty_std'`` – (N_STEPS,)
-            * ``'coverage_mean'``    / ``'coverage_std'``    – (N_STEPS,)
-            * ``'distance_mean'``    / ``'distance_std'``    – (N_STEPS,)
-            * ``'reconstruction_error_mean'`` / ``'reconstruction_error_std'`` – (N_STEPS,)
-            * ``'steps_to_coverage_mean'`` / ``'steps_to_coverage_std'`` – scalar
+            * ``'mae_mean'``  / ``'mae_std'``  – (N_STEPS,)
+            * ``'rmse_mean'`` / ``'rmse_std'`` – (N_STEPS,)
+            * ``'nlpd_mean'`` / ``'nlpd_std'`` – (N_STEPS,)
+            * ``'distance_mean'`` / ``'distance_std'`` – (N_STEPS,)
             * ``'raw'`` – list of per-episode result dicts (length N_SEEDS)
     """
     raw_results = []
@@ -151,52 +142,45 @@ def run_experiment(agent_class, agent_name, agent_kwargs):
         raw_results.append(episode)
 
     # Stack per-seed curves into (N_SEEDS, N_STEPS) matrices for easy aggregation.
-    uncertainty   = np.array([r['uncertainty']          for r in raw_results])
-    coverage      = np.array([r['coverage']             for r in raw_results])
-    distance      = np.array([r['distance']             for r in raw_results])
-    recon_error   = np.array([r['reconstruction_error'] for r in raw_results])
-    steps_cov     = np.array([r['steps_to_coverage']    for r in raw_results])
+    mae_arr  = np.array([r['mae']      for r in raw_results])
+    rmse_arr = np.array([r['rmse']     for r in raw_results])
+    nlpd_arr = np.array([r['nlpd']     for r in raw_results])
+    dist_arr = np.array([r['distance'] for r in raw_results])
 
     # Persist raw episode data so figures can be regenerated without re-running.
     os.makedirs(config.DATA_DIR, exist_ok=True)
     save_path = os.path.join(config.DATA_DIR, f"{agent_name}_raw.npy")
-    np.save(save_path, raw_results, allow_pickle=True)  # list of dicts requires allow_pickle
+    np.save(save_path, raw_results, allow_pickle=True)
 
     return {
-        'uncertainty_mean':            uncertainty.mean(axis=0),
-        'uncertainty_std':             uncertainty.std(axis=0),
-        'coverage_mean':               coverage.mean(axis=0),
-        'coverage_std':                coverage.std(axis=0),
-        'distance_mean':               distance.mean(axis=0),
-        'distance_std':                distance.std(axis=0),
-        'reconstruction_error_mean':   recon_error.mean(axis=0),
-        'reconstruction_error_std':    recon_error.std(axis=0),
-        'steps_to_coverage_mean':      float(steps_cov.mean()),
-        'steps_to_coverage_std':       float(steps_cov.std()),
-        'raw':                         raw_results,
+        'mae_mean':      mae_arr.mean(axis=0),
+        'mae_std':       mae_arr.std(axis=0),
+        'rmse_mean':     rmse_arr.mean(axis=0),
+        'rmse_std':      rmse_arr.std(axis=0),
+        'nlpd_mean':     nlpd_arr.mean(axis=0),
+        'nlpd_std':      nlpd_arr.std(axis=0),
+        'distance_mean': dist_arr.mean(axis=0),
+        'distance_std':  dist_arr.std(axis=0),
+        'raw':           raw_results,
     }
 
 
 def run_all_experiments():
-    """Run the full comparison: Thompson Sampling, GP-UCB, and Random agents.
+    """Run the full comparison: MaxVariance, Thompson Sampling, GP-UCB, and Random.
 
     Each agent is evaluated on ``config.N_SEEDS`` independent environments.
     Results are saved to ``config.DATA_DIR`` and a summary table is printed.
 
-    Note: RandomAgent uses ``lambda_cost=0.0`` because a memoryless agent
-    has no planned trajectory — penalising distance would be meaningless.
-
     Returns:
-        dict: Keyed by agent name (``'ThompsonSampling'``, ``'GP_UCB'``,
-              ``'Random'``); each value is the dict returned by
+        dict: Keyed by agent name; each value is the dict returned by
               ``run_experiment``.
     """
     shared_kwargs = {'grid_size': config.GRID_SIZE}
 
     agent_configs = [
+        (MaxVarianceAgent,      'MaxVariance',      {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST}),
         (ThompsonSamplingAgent, 'ThompsonSampling', {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST}),
         (GPUCBAgent,            'GP_UCB',           {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST, 'kappa': 2.0}),
-        # lambda_cost=0.0: a memoryless random agent has no notion of planned trajectory
         (RandomAgent,           'Random',           {**shared_kwargs, 'lambda_cost': 0.0}),
     ]
 
@@ -205,31 +189,104 @@ def run_all_experiments():
         all_results[agent_name] = run_experiment(agent_class, agent_name, agent_kwargs)
 
     # --- Summary table ---
-    # Reconstruction error checkpoints (0-indexed).
     ckpts = {'@25': 24, '@100': 99, '@200': 199}
 
-    header_agent = f"{'Agent':<20}"
-    header_stc   = f"{'Steps-to-Cov':>16}"
-    header_rec   = "".join(f"  {'Recon'+k:>18}" for k in ckpts)
-    sep = "=" * (20 + 16 + 20 * len(ckpts) + 2)
+    header = f"{'Agent':<20} {'MAE@final':>10} {'RMSE@final':>11} {'NLPD@final':>11} {'Dist':>8}"
+    sep = '=' * len(header)
 
-    print("\n" + sep)
-    print(header_agent + header_stc + header_rec)
+    print('\n' + sep)
+    print(header)
     print(sep)
     for name, res in all_results.items():
-        stc      = res['steps_to_coverage_mean']
-        stc_std  = res['steps_to_coverage_std']
-        row = f"{name:<20}{stc:>9.1f} ±{stc_std:<5.1f}"
-        for idx in ckpts.values():
-            # Clamp index in case N_STEPS was reduced during a smoke test.
-            i   = min(idx, len(res['reconstruction_error_mean']) - 1)
-            val = res['reconstruction_error_mean'][i]
-            std = res['reconstruction_error_std'][i]
-            row += f"  {val:>8.4f} ±{std:.4f}"
+        last = min(config.N_STEPS - 1, len(res['mae_mean']) - 1)
+        row = (
+            f"{name:<20} "
+            f"{res['mae_mean'][last]:>10.4f} "
+            f"{res['rmse_mean'][last]:>11.4f} "
+            f"{res['nlpd_mean'][last]:>11.4f} "
+            f"{res['distance_mean'][last]:>8.2f}"
+        )
         print(row)
     print(sep)
 
     return all_results
+
+
+def run_ablation():
+    """Run a four-condition ablation study comparing all agents.
+
+    Each condition varies the observation budget and / or the field complexity.
+    Config values are temporarily overridden and restored on exit.
+
+    Returns:
+        list[dict]: One entry per condition.
+    """
+    conditions = [
+        {'label': 'Easy',          'n_steps': 200, 'n_gaussians': 8,  'width_range': (0.05, 0.15)},
+        {'label': 'Harder budget', 'n_steps': 50,  'n_gaussians': 8,  'width_range': (0.05, 0.15)},
+        {'label': 'Harder field',  'n_steps': 200, 'n_gaussians': 12, 'width_range': (0.02, 0.08)},
+        {'label': 'Both hard',     'n_steps': 50,  'n_gaussians': 12, 'width_range': (0.02, 0.08)},
+    ]
+
+    agent_configs = [
+        (MaxVarianceAgent, 'MaxVariance',
+         {'grid_size': config.GRID_SIZE, 'lambda_cost': config.LAMBDA_COST}),
+        (ThompsonSamplingAgent, 'ThompsonSampling',
+         {'grid_size': config.GRID_SIZE, 'lambda_cost': config.LAMBDA_COST}),
+        (GPUCBAgent, 'GP_UCB',
+         {'grid_size': config.GRID_SIZE, 'lambda_cost': config.LAMBDA_COST, 'kappa': 2.0}),
+        (RandomAgent, 'Random',
+         {'grid_size': config.GRID_SIZE, 'lambda_cost': 0.0}),
+    ]
+
+    _orig_n_steps     = config.N_STEPS
+    _orig_n_gaussians = config.N_GAUSSIANS
+
+    ablation_results = []
+    try:
+        for cond in conditions:
+            config.N_STEPS     = cond['n_steps']
+            config.N_GAUSSIANS = cond['n_gaussians']
+
+            cond_row = {'label': cond['label'], 'agents': {}}
+            print(f"\n[Ablation] {cond['label']}  "
+                  f"(N_STEPS={cond['n_steps']}, N_GAUSSIANS={cond['n_gaussians']}, "
+                  f"widths={cond['width_range']})")
+
+            for agent_class, agent_name, agent_kwargs in agent_configs:
+                maes = []
+                for seed in tqdm(range(config.N_SEEDS),
+                                 desc=f"  {agent_name:<20}", leave=False):
+                    ep = run_single_episode(
+                        agent_class, agent_kwargs, seed,
+                        width_range=cond['width_range'],
+                    )
+                    maes.append(float(ep['mae'][-1]))
+
+                cond_row['agents'][agent_name] = {
+                    'mean': float(np.mean(maes)),
+                    'std':  float(np.std(maes)),
+                }
+
+            ablation_results.append(cond_row)
+    finally:
+        config.N_STEPS     = _orig_n_steps
+        config.N_GAUSSIANS = _orig_n_gaussians
+
+    # --- Summary table ---
+    w = 92
+    print('\n' + '=' * w)
+    print(f"{'Condition':<18} | {'MaxVar':>14} | {'Thompson':>14} | {'GP-UCB':>14} | {'Random':>14}")
+    print('=' * w)
+    for row in ablation_results:
+        parts = [f"{row['label']:<18}"]
+        for aname in ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random']:
+            a = row['agents'][aname]
+            parts.append(f"{a['mean']:.4f} ±{a['std']:.4f}")
+        print(' | '.join(parts))
+    print('=' * w)
+
+    return ablation_results
 
 
 # ----------------------------------------------------------------------
@@ -247,19 +304,17 @@ if __name__ == "__main__":
 
     # Spot-check shapes and value ranges.
     for name, res in results.items():
-        unc  = res['uncertainty_mean']
-        cov  = res['coverage_mean']
+        mae  = res['mae_mean']
+        rmse = res['rmse_mean']
+        nlpd = res['nlpd_mean']
         dist = res['distance_mean']
-        rec  = res['reconstruction_error_mean']
-        assert unc.shape  == (config.N_STEPS,), f"{name}: bad uncertainty shape"
-        assert cov.shape  == (config.N_STEPS,), f"{name}: bad coverage shape"
+        assert mae.shape  == (config.N_STEPS,), f"{name}: bad mae shape"
+        assert rmse.shape == (config.N_STEPS,), f"{name}: bad rmse shape"
+        assert nlpd.shape == (config.N_STEPS,), f"{name}: bad nlpd shape"
         assert dist.shape == (config.N_STEPS,), f"{name}: bad distance shape"
-        assert rec.shape  == (config.N_STEPS,), f"{name}: bad reconstruction shape"
-        assert 0.0 <= cov[-1] <= 1.0,           f"{name}: coverage out of [0,1]"
-        assert dist[-1] >= 0.0,                 f"{name}: negative distance"
-        assert rec[-1]  >= 0.0,                 f"{name}: negative reconstruction error"
-        print(f"  {name}: final_cov={cov[-1]:.3f}  final_unc={unc[-1]:.3f}"
-              f"  dist={dist[-1]:.3f}  rec_err={rec[-1]:.4f}"
-              f"  steps_to_cov={res['steps_to_coverage_mean']:.1f}")
+        assert dist[-1]   >= 0.0,               f"{name}: negative distance"
+        assert mae[-1]    >= 0.0,               f"{name}: negative MAE"
+        print(f"  {name}: MAE={mae[-1]:.4f}  RMSE={rmse[-1]:.4f}"
+              f"  NLPD={nlpd[-1]:.4f}  dist={dist[-1]:.3f}")
 
     print("\nAll assertions passed.")

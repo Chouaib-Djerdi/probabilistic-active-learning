@@ -12,14 +12,11 @@ RANDOM_STATE = 42       # global random seed for reproducibility
 
 # --- GP backend ---
 GP_BACKEND = "gpytorch"     # belief-model implementation: "sklearn" or "gpytorch"
+GP_LENGTH_SCALE = 0.19      # RBF kernel length-scale (shared by both backends)
 GP_TIMING_VERBOSE = False   # if True, the gpytorch backend prints every per-update fit time
 
 # --- Decision policy ---
-LAMBDA_COST = 0.0       # movement cost disabled for primary experiment
-
-# --- Coverage metric ---
-COVERAGE_THRESHOLD = 0.1  # posterior std below which a cell is considered "covered"
-COVERAGE_TARGET = 0.90    # fraction of grid cells that must be covered to stop early
+LAMBDA_COST = 0.0       # movement cost weight; 0 = pure information seeker
 
 # --- Output paths ---
 RESULTS_DIR = "results/"

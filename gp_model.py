@@ -22,10 +22,9 @@ class GPModel:
         hyperparameter, and optimizer restarts are disabled so that each call
         to ``update`` stays cheap even as the observation count grows.
         """
-        # Bounds keep the optimizer from collapsing length_scale to near-zero, which would
-        # prevent observations from propagating spatial information to neighbouring cells.
-        kernel = RBF(length_scale=0.1, length_scale_bounds=(0.05, 0.5))
-
+        # Length-scale read from the central config so both backends stay in sync.
+        # Bounds are fixed: no hyperparameter optimisation during GP.fit().
+        kernel = RBF(length_scale=config.GP_LENGTH_SCALE, length_scale_bounds="fixed")
         self.gp = GaussianProcessRegressor(
             kernel=kernel,
             alpha=config.NOISE_STD ** 2,   # absorb known noise variance; avoids fitting it

@@ -1,4 +1,13 @@
-"""Active learning agents: Thompson Sampling, GP-UCB, and Random."""
+"""Active learning agents for field reconstruction and Bayesian optimisation.
+
+Reconstruction-focused:
+    MaxVarianceAgent  — selects the point of maximum posterior uncertainty.
+
+Legacy / Baselines:
+    ThompsonSamplingAgent — posterior-sample argmax (BO).
+    GPUCBAgent            — upper-confidence-bound (BO).
+    RandomAgent           — uniform random (lower-bound baseline).
+"""
 
 from abc import ABC, abstractmethod
 
@@ -179,6 +188,47 @@ class RandomAgent(BaseAgent):
         """
         idx = np.random.randint(len(all_coords))  # uniform over all grid points
         return all_coords[idx]
+
+
+# ======================================================================
+# MaxVariance agent (global field reconstruction)
+# ======================================================================
+
+class MaxVarianceAgent(BaseAgent):
+    """Reconstruction agent that greedily reduces global posterior uncertainty.
+
+    At each step the agent moves to the grid point with the highest posterior
+    standard deviation (after subtracting a distance penalty).  This is the
+    simplest pure-exploration acquisition function: it directs observations
+    toward the most uncertain region of the field, which provably minimises
+    the integrated posterior variance under certain kernel regularity
+    conditions (Srinivas et al., 2010; Krause et al., 2008).
+
+    Unlike Thompson Sampling or GP-UCB, MaxVariance ignores the posterior
+    mean entirely — it has no notion of "exploitation".  This makes it the
+    ideal baseline for the field-reconstruction objective where the goal is
+    uniform uncertainty reduction rather than peak-finding.
+    """
+
+    def select_next(self, all_coords, gp_model):
+        """Select the coordinate with the highest penalised posterior std.
+
+        Acquisition score per candidate:
+            score(x) = σ(x) − λ · ‖x − x_current‖
+
+        where σ(x) is the GP posterior standard deviation and λ is the
+        movement cost weight from ``config.LAMBDA_COST``.
+
+        Args:
+            all_coords (np.ndarray): All grid coordinates, shape (N, 2).
+            gp_model   (GPModel):    Current GP belief over the field.
+
+        Returns:
+            np.ndarray: Selected grid coordinate, shape (2,).
+        """
+        _, std = gp_model.predict(all_coords)
+        adjusted = self._apply_movement_cost(std, all_coords)
+        return all_coords[np.argmax(adjusted)]
 
 
 # ======================================================================

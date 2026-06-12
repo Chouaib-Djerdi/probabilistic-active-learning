@@ -19,7 +19,7 @@ Design notes
   every ``update`` rebuilds the GP on all data so far.  The small observation
   budget keeps the O(n^3) solve cheap.
 * Hyperparameters are *fixed*, not trained, to match the scikit-learn model's
-  configuration (RBF length_scale=0.1, known observation noise) and to keep
+  configuration (RBF length_scale=0.12, known observation noise) and to keep
   each update deterministic and fast.  Targets are standardised before
   fitting (the analogue of scikit-learn's ``normalize_y=True``) and predictions
   are mapped back to the original scale.
@@ -77,18 +77,17 @@ def device_description():
 # ----------------------------------------------------------------------
 
 class _ExactGPModel(gpytorch.models.ExactGP):
-    """Minimal exact GP: constant mean + scaled RBF kernel.
+    """Minimal exact GP: zero constant mean + plain RBF kernel.
 
-    Hyperparameters are set externally and left untrained, so ``forward`` is
-    the only behaviour this class needs to provide.
+    Uses a bare ``RBFKernel`` (no ``ScaleKernel`` wrapper) to match the
+    scikit-learn ``RBF(length_scale=0.12)`` kernel exactly in the standardised
+    target space.  Hyperparameters are set externally and left untrained.
     """
 
     def __init__(self, train_x, train_y, likelihood):
         super().__init__(train_x, train_y, likelihood)
-        self.mean_module = gpytorch.means.ConstantMean()
-        self.covar_module = gpytorch.kernels.ScaleKernel(
-            gpytorch.kernels.RBFKernel()
-        )
+        self.mean_module = gpytorch.means.ZeroMean()   # matches normalize_y=True prior
+        self.covar_module = gpytorch.kernels.RBFKernel()  # no ScaleKernel — unit amplitude
 
     def forward(self, x):
         mean = self.mean_module(x)
@@ -99,10 +98,10 @@ class _ExactGPModel(gpytorch.models.ExactGP):
 class GPModelGPyTorch:
     """GPyTorch-backed belief model mirroring ``gp_model.GPModel``."""
 
-    # RBF length_scale chosen to match the scikit-learn model's kernel so the
-    # two backends produce comparable spatial smoothing.
-    _LENGTH_SCALE = 0.1
-    _OUTPUT_SCALE = 1.0
+    # RBF length-scale read from the central config so both backends stay in sync.
+    # No _OUTPUT_SCALE: plain RBFKernel has unit amplitude, matching sklearn's
+    # RBF kernel in the standardised (normalize_y=True) target space.
+    _LENGTH_SCALE = config.GP_LENGTH_SCALE
 
     def __init__(self):
         """Initialise empty observation buffers and resolve the device."""
@@ -152,13 +151,21 @@ class GPModelGPyTorch:
                   f"time={elapsed * 1e3:7.2f} ms  device={self.device.type}")
 
     def _rebuild(self):
-        """Reconstruct the GP, likelihood, and standardised training tensors."""
+        """Reconstruct the GP, likelihood, and standardised training tensors.
+
+        Matches scikit-learn's ``normalize_y=True`` behaviour exactly:
+          - Targets are z-scored (zero mean, unit std) before fitting.
+          - The prior mean is fixed at 0 in the standardised space.
+          - The RBF kernel has unit output-scale in the standardised space
+            (equivalent to sklearn's RBF with amplitude = data std).
+          - Observation noise is expressed in standardised units.
+        """
         X = np.array(self.observed_coords)          # (n, 2)
         y = np.array(self.observed_values)          # (n,)
 
         # Standardise targets (analogue of scikit-learn's normalize_y=True).
         self._y_mean = float(y.mean())
-        self._y_std = float(y.std()) or 1.0         # guard against zero variance
+        self._y_std = float(y.std()) if y.std() > 1e-9 else 1.0  # guard against zero variance
         y_norm = (y - self._y_mean) / self._y_std
 
         train_x = torch.as_tensor(X, dtype=torch.float32, device=self.device)
@@ -170,9 +177,11 @@ class GPModelGPyTorch:
         likelihood = gpytorch.likelihoods.GaussianLikelihood()
         model = _ExactGPModel(train_x, train_y, likelihood)
 
-        # Fix hyperparameters (no training) to mirror the scikit-learn config.
-        model.covar_module.base_kernel.lengthscale = self._LENGTH_SCALE
-        model.covar_module.outputscale = self._OUTPUT_SCALE
+        # Fix hyperparameters — no gradient-based training, mirroring sklearn:
+        #   length_scale = 0.12  (fixed, same as sklearn RBF)
+        #   mean         = 0.0   (ZeroMean matches normalize_y=True prior)
+        #   noise        = (NOISE_STD / y_std)^2  (expressed in std-units)
+        model.covar_module.lengthscale = self._LENGTH_SCALE
         likelihood.noise = noise_var
 
         model.to(self.device)
