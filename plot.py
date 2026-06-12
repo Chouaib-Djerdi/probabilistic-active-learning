@@ -12,11 +12,13 @@ plt.style.use('seaborn-v0_8-whitegrid')
 
 # Consistent colour and display-label mapping for all agents.
 _COLORS = {
+    'MaxVariance':      '#d62728',   # muted red
     'ThompsonSampling': '#1f77b4',   # muted blue
     'GP_UCB':           '#ff7f0e',   # muted orange
     'Random':           '#2ca02c',   # muted green
 }
 _LABELS = {
+    'MaxVariance':      'Max Variance',
     'ThompsonSampling': 'Thompson Sampling',
     'GP_UCB':           'GP-UCB',
     'Random':           'Random',
@@ -31,13 +33,7 @@ _IMSHOW = dict(origin='lower', extent=[0, 1, 0, 1], aspect='auto')
 # ======================================================================
 
 def plot_true_field(environment, save_path):
-    """Save a heatmap of the environment's true scalar field.
-
-    Args:
-        environment (ScalarFieldEnvironment): Environment whose hidden field
-            is retrieved via ``get_true_field()``.
-        save_path   (str): File path for the saved figure.
-    """
+    """Save a heatmap of the environment's true scalar field."""
     field = environment.get_true_field()
 
     fig, ax = plt.subplots(figsize=(6, 5))
@@ -52,19 +48,7 @@ def plot_true_field(environment, save_path):
 
 
 def plot_gp_state(mean_map, uncertainty_map, agent_path, step, save_path):
-    """Save a side-by-side view of the GP posterior mean and uncertainty.
-
-    The agent's trajectory is overlaid as a white line on both panels, with
-    the current position marked by a white circle so the viewer can relate
-    the belief surfaces to the agent's exploration history.
-
-    Args:
-        mean_map        (np.ndarray): GP posterior mean, shape (G, G).
-        uncertainty_map (np.ndarray): GP posterior std,  shape (G, G).
-        agent_path      (np.ndarray): Visited coordinates, shape (n, 2).
-        step            (int):        Current step number shown in titles.
-        save_path       (str):        File path for the saved figure.
-    """
+    """Save a side-by-side view of the GP posterior mean and uncertainty."""
     fig, axes = plt.subplots(1, 2, figsize=(13, 5))
 
     panels = [
@@ -93,94 +77,50 @@ def plot_gp_state(mean_map, uncertainty_map, agent_path, step, save_path):
     plt.close(fig)
 
 
-def plot_uncertainty_curves(results_dict, save_path):
-    """Save a line plot of total uncertainty over time for all agents.
-
-    The shaded band around each curve represents ± 1 standard deviation
-    across seeds, giving a sense of run-to-run variability.
-
-    Args:
-        results_dict (dict): Keyed by agent name; each value must contain
-            ``'uncertainty_mean'`` and ``'uncertainty_std'`` arrays of shape
-            (N_STEPS,).
-        save_path    (str):  File path for the saved figure.
-    """
+def _plot_metric_curve(results_dict, metric_mean_key, metric_std_key, ylabel, title, save_path, invert_y=False):
+    """Generic function to plot learning curves with std deviation bands."""
     fig, ax = plt.subplots(figsize=(9, 5))
     steps = np.arange(1, config.N_STEPS + 1)
 
     for name, res in results_dict.items():
         color = _COLORS.get(name, '#333333')
         label = _LABELS.get(name, name)
-        mean  = res['uncertainty_mean']
-        std   = res['uncertainty_std']
+        
+        # We might be loading data that used a smaller N_STEPS for smoke tests
+        # We need to slice the steps or pad the mean to ensure they match
+        mean  = res[metric_mean_key]
+        std   = res[metric_std_key]
+        n_points = min(len(steps), len(mean))
 
-        ax.plot(steps, mean, color=color, linewidth=2, label=label)
-        ax.fill_between(steps, mean - std, mean + std,
+        ax.plot(steps[:n_points], mean[:n_points], color=color, linewidth=2, label=label)
+        ax.fill_between(steps[:n_points], (mean - std)[:n_points], (mean + std)[:n_points],
                         color=color, alpha=0.15)
 
     ax.set_xlabel('Step', fontsize=12)
-    ax.set_ylabel('Total Uncertainty (Σ σ)', fontsize=12)
-    ax.set_title('Uncertainty Reduction Over Time', fontsize=13, fontweight='bold')
-    ax.legend(fontsize=11)
-    ax.set_xlim(1, config.N_STEPS)
-    fig.tight_layout()
-    fig.savefig(save_path, dpi=150, bbox_inches='tight')
-    plt.close(fig)
-
-
-def plot_coverage_curves(results_dict, save_path):
-    """Save a line plot of map coverage over time for all agents.
-
-    A horizontal dashed line marks ``config.COVERAGE_TARGET`` so the reader
-    can quickly see when (or if) each agent reaches the goal.
-
-    Args:
-        results_dict (dict): Keyed by agent name; each value must contain
-            ``'coverage_mean'`` and ``'coverage_std'`` arrays of shape
-            (N_STEPS,).  Values are fractions in [0, 1] and are multiplied
-            by 100 before plotting.
-        save_path    (str):  File path for the saved figure.
-    """
-    fig, ax = plt.subplots(figsize=(9, 5))
-    steps = np.arange(1, config.N_STEPS + 1)
-
-    for name, res in results_dict.items():
-        color = _COLORS.get(name, '#333333')
-        label = _LABELS.get(name, name)
-        mean  = res['coverage_mean'] * 100   # fraction → percent
-        std   = res['coverage_std']  * 100
-
-        ax.plot(steps, mean, color=color, linewidth=2, label=label)
-        ax.fill_between(steps, mean - std, mean + std,
-                        color=color, alpha=0.15)
-
-    # Target line.
-    target_pct = config.COVERAGE_TARGET * 100
-    ax.axhline(target_pct, color='dimgray', linestyle='--',
-               linewidth=1.5, label=f'{target_pct:.0f}% target')
-
-    ax.set_xlabel('Step', fontsize=12)
-    ax.set_ylabel('Map Coverage (%)', fontsize=12)
-    ax.set_title('Coverage Over Time', fontsize=13, fontweight='bold')
-    ax.set_xlim(1, config.N_STEPS)
-    ax.set_ylim(0, 105)
+    ax.set_ylabel(ylabel, fontsize=12)
+    ax.set_title(title, fontsize=13, fontweight='bold')
+    
+    # Adjust xlim dynamically based on data
+    ax.set_xlim(1, len(steps))
+    if invert_y:
+        ax.invert_yaxis()
     ax.legend(fontsize=11)
     fig.tight_layout()
     fig.savefig(save_path, dpi=150, bbox_inches='tight')
     plt.close(fig)
+
+def plot_mae_curves(results_dict, save_path):
+    _plot_metric_curve(results_dict, 'mae_mean', 'mae_std', 'Mean Absolute Error', 'Reconstruction Error (MAE) Over Time', save_path)
+
+def plot_rmse_curves(results_dict, save_path):
+    _plot_metric_curve(results_dict, 'rmse_mean', 'rmse_std', 'Root Mean Squared Error', 'Reconstruction Error (RMSE) Over Time', save_path)
+
+def plot_nlpd_curves(results_dict, save_path):
+    _plot_metric_curve(results_dict, 'nlpd_mean', 'nlpd_std', 'Negative Log Predictive Density', 'Model Calibration (NLPD) Over Time\n(Lower is better)', save_path)
 
 
 def plot_distance_comparison(results_dict, save_path):
-    """Save a bar chart of mean total distance travelled per agent.
-
-    Error bars show ± 1 standard deviation across seeds.
-
-    Args:
-        results_dict (dict): Keyed by agent name; each value must contain
-            ``'distance_mean'`` and ``'distance_std'`` arrays of shape
-            (N_STEPS,).  The final element of each is used.
-        save_path    (str):  File path for the saved figure.
-    """
+    """Save a bar chart of mean total distance travelled per agent."""
     names  = list(results_dict.keys())
     means  = [results_dict[n]['distance_mean'][-1] for n in names]
     stds   = [results_dict[n]['distance_std'][-1]  for n in names]
@@ -200,99 +140,11 @@ def plot_distance_comparison(results_dict, save_path):
     plt.close(fig)
 
 
-def plot_steps_to_coverage(results_dict, save_path):
-    """Save a bar chart of mean steps to reach ``config.COVERAGE_TARGET``.
-
-    Error bars show ± 1 standard deviation across seeds.  If the target was
-    never reached in an episode the value is capped at ``config.N_STEPS``,
-    so bars touching the cap indicate incomplete coverage.
-
-    Args:
-        results_dict (dict): Keyed by agent name; each value must contain
-            ``'steps_to_coverage_mean'`` and ``'steps_to_coverage_std'``
-            scalars.
-        save_path    (str):  File path for the saved figure.
-    """
-    names  = list(results_dict.keys())
-    means  = [results_dict[n]['steps_to_coverage_mean'] for n in names]
-    stds   = [results_dict[n]['steps_to_coverage_std']  for n in names]
-    colors = [_COLORS.get(n, '#555555') for n in names]
-    labels = [_LABELS.get(n, n) for n in names]
-
-    fig, ax = plt.subplots(figsize=(7, 5))
-    x = np.arange(len(names))
-    ax.bar(x, means, yerr=stds, color=colors, width=0.5, capsize=6,
-           error_kw=dict(linewidth=1.5, ecolor='#333333'))
-
-    # Reference line at the budget ceiling.
-    ax.axhline(config.N_STEPS, color='dimgray', linestyle='--',
-               linewidth=1.2, label=f'Budget ({config.N_STEPS} steps)')
-
-    ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=11)
-    ax.set_ylabel('Steps to 90% Coverage', fontsize=12)
-    ax.set_title('Sample Efficiency Comparison', fontsize=13, fontweight='bold')
-    ax.legend(fontsize=10)
-    fig.tight_layout()
-    fig.savefig(save_path, dpi=150, bbox_inches='tight')
-    plt.close(fig)
-
-
-def plot_reconstruction_curves(results_dict, save_path):
-    """Save the primary result figure: reconstruction error over time for all agents.
-
-    Mean absolute error between the GP posterior mean and the true scalar field
-    is plotted at every step, with ± 1 standard deviation shading across seeds.
-    Lower is better; the curve shows how quickly each agent builds an accurate
-    belief model of the environment.
-
-    Args:
-        results_dict (dict): Keyed by agent name; each value must contain
-            ``'reconstruction_error_mean'`` and ``'reconstruction_error_std'``
-            arrays of shape (N_STEPS,).
-        save_path    (str):  File path for the saved figure.
-    """
-    fig, ax = plt.subplots(figsize=(9, 5))
-    steps = np.arange(1, config.N_STEPS + 1)
-
-    for name, res in results_dict.items():
-        color = _COLORS.get(name, '#333333')
-        label = _LABELS.get(name, name)
-        mean  = res['reconstruction_error_mean']
-        std   = res['reconstruction_error_std']
-
-        ax.plot(steps, mean, color=color, linewidth=2, label=label)
-        ax.fill_between(steps, mean - std, mean + std,
-                        color=color, alpha=0.15)
-
-    ax.set_xlabel('Step', fontsize=12)
-    ax.set_ylabel('Mean Absolute Error', fontsize=12)
-    ax.set_title('Reconstruction Error Over Time', fontsize=13, fontweight='bold')
-    ax.set_xlim(1, config.N_STEPS)
-    ax.legend(fontsize=11)
-    fig.tight_layout()
-    fig.savefig(save_path, dpi=150, bbox_inches='tight')
-    plt.close(fig)
-
-
 def plot_exploration_sequence(episode_snapshots, save_path):
-    """Save a four-panel figure showing how uncertainty is reduced over time.
-
-    Each panel shows the GP uncertainty map at a specific step with the
-    agent's path up to that point overlaid.  Together the panels illustrate
-    how the agent progressively resolves the unknown field.
-
-    Args:
-        episode_snapshots (list[dict]): Exactly four dicts, each containing:
-
-            * ``'uncertainty_map'`` (np.ndarray, shape (G, G))
-            * ``'path'``            (np.ndarray, shape (n, 2)) — path up to
-              this snapshot
-            * ``'step'``            (int) — step number shown in panel title
-
-        save_path (str): File path for the saved figure.
-    """
-    assert len(episode_snapshots) == 4, "exactly four snapshots required"
+    """Save a four-panel figure showing how uncertainty is reduced over time."""
+    if len(episode_snapshots) != 4:
+        print(f"Skipping exploration sequence: expected 4 snapshots, got {len(episode_snapshots)}")
+        return
 
     fig, axes = plt.subplots(1, 4, figsize=(20, 5))
 
@@ -318,29 +170,42 @@ def plot_exploration_sequence(episode_snapshots, save_path):
     plt.close(fig)
 
 
+def plot_ablation(ablation_results, save_path):
+    """Save a grouped bar chart summarising the ablation study."""
+    # Updated to include MaxVariance
+    agent_names = ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random']
+    n_groups    = len(ablation_results)
+    bar_w       = 0.18
+    offsets     = np.array([-1.5, -0.5, 0.5, 1.5]) * bar_w
+
+    fig, ax = plt.subplots(figsize=(13, 6))
+    x = np.arange(n_groups)
+
+    for agent_name, offset in zip(agent_names, offsets):
+        means  = [r['agents'][agent_name]['mean'] for r in ablation_results]
+        stds   = [r['agents'][agent_name]['std']  for r in ablation_results]
+        color  = _COLORS.get(agent_name, '#555555')
+        label  = _LABELS.get(agent_name, agent_name)
+        ax.bar(x + offset, means, bar_w, yerr=stds, color=color, label=label,
+               capsize=4, error_kw=dict(linewidth=1.2, ecolor='#333333'))
+
+    ax.set_xticks(x)
+    ax.set_xticklabels([r['label'] for r in ablation_results], fontsize=11)
+    ax.set_ylabel('Final Reconstruction Error (MAE)', fontsize=12)
+    ax.set_title('Ablation Study: Performance Across Conditions',
+                 fontsize=13, fontweight='bold')
+    ax.legend(fontsize=11)
+    fig.tight_layout()
+    fig.savefig(save_path, dpi=150, bbox_inches='tight')
+    plt.close(fig)
+
+
 # ======================================================================
 # Master figure generator
 # ======================================================================
 
 def generate_all_figures(results_dict, environment_sample):
-    """Generate and save the complete figure suite for the experiment.
-
-    Calls every plot function above with the appropriate data extracted from
-    ``results_dict`` and ``environment_sample``, prints a confirmation line
-    for each file saved.
-
-    For the GP-state and exploration-sequence figures the first Thompson
-    Sampling episode (seed 0) is used as the representative trajectory.
-    Intermediate uncertainty maps are not stored during the experiment, so
-    the final uncertainty map is used as the background for all exploration-
-    sequence panels; the path is sliced to show the correct sub-trajectory.
-
-    Args:
-        results_dict       (dict): Return value of ``run_all_experiments()``.
-        environment_sample:        Any object with a ``get_true_field()``
-                                   method returning a (G, G) array.  Used
-                                   only for the true-field figure.
-    """
+    """Generate and save the complete figure suite for the experiment."""
     os.makedirs(config.FIGURES_DIR, exist_ok=True)
 
     def _save(name, fn, *args):
@@ -352,23 +217,23 @@ def generate_all_figures(results_dict, environment_sample):
     _save('true_field.png', plot_true_field, environment_sample)
 
     # --- Learning curves ---
-    _save('reconstruction_curves.png', plot_reconstruction_curves, results_dict)
-    _save('uncertainty_curves.png',    plot_uncertainty_curves,    results_dict)
-    _save('coverage_curves.png',       plot_coverage_curves,       results_dict)
+    _save('mae_curves.png',  plot_mae_curves,  results_dict)
+    _save('rmse_curves.png', plot_rmse_curves, results_dict)
+    _save('nlpd_curves.png', plot_nlpd_curves, results_dict)
 
     # --- Bar charts ---
     _save('distance_comparison.png', plot_distance_comparison, results_dict)
 
-    # --- Episode-level figures from the first Thompson Sampling run ---
-    ts_raw = results_dict.get('ThompsonSampling', {}).get('raw', [])
-    if not ts_raw:
+    # --- Episode-level figures from the first MaxVariance run ---
+    agent_raw = results_dict.get('MaxVariance', {}).get('raw', [])
+    if not agent_raw:
         print("  Skipping GP-state and exploration figures (no raw episodes found).")
         return
 
-    ep   = ts_raw[0]
+    ep   = agent_raw[0]
     path = ep['path']
 
-    # GP-state progression snapshots at steps 25, 100, 200 (seed 0, Thompson Sampling).
+    # GP-state progression snapshots at steps 25, 100, 200 (seed 0).
     snapshots_by_step = ep.get('gp_snapshots', {})
     for step_num in (25, 100, 200):
         if step_num not in snapshots_by_step:
@@ -380,12 +245,16 @@ def generate_all_figures(results_dict, environment_sample):
               snap['path'], step_num)
 
     # Exploration sequence: slice path at 10 %, 25 %, 50 %, 100 % of budget.
+    # Note: If the test only had 15 steps, we should use fewer or clamp it correctly.
+    # But this is just for visualisation, so calculating the fractions over the actual
+    # steps in the episode is safer.
+    actual_n_steps = len(ep['mae'])
     fractions = [0.10, 0.25, 0.50, 1.00]
     snapshots = [
         {
             'uncertainty_map': ep['final_uncertainty_map'],
-            'path':            path[:max(2, int(config.N_STEPS * f)) + 1],
-            'step':            max(1, int(config.N_STEPS * f)),
+            'path':            path[:max(2, int(actual_n_steps * f)) + 1],
+            'step':            max(1, int(actual_n_steps * f)),
         }
         for f in fractions
     ]
@@ -403,20 +272,20 @@ if __name__ == "__main__":
     # --- Load real results or synthesise dummy data ---
     try:
         raw_results = {}
-        for agent_name in ['ThompsonSampling', 'GP_UCB', 'Random']:
+        for agent_name in ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random']:
             raw = np.load(
                 os.path.join(config.DATA_DIR, f'{agent_name}_raw.npy'),
                 allow_pickle=True,
             )
             raw_results[agent_name] = {
-                'uncertainty_mean': np.mean([r['uncertainty'] for r in raw], axis=0),
-                'uncertainty_std':  np.std( [r['uncertainty'] for r in raw], axis=0),
-                'coverage_mean':    np.mean([r['coverage']    for r in raw], axis=0),
-                'coverage_std':     np.std( [r['coverage']    for r in raw], axis=0),
-                'distance_mean':    np.mean([r['distance']    for r in raw], axis=0),
-                'distance_std':     np.std( [r['distance']    for r in raw], axis=0),
-                'steps_to_coverage_mean': float(np.mean([r['steps_to_coverage'] for r in raw])),
-                'steps_to_coverage_std':  float(np.std( [r['steps_to_coverage'] for r in raw])),
+                'mae_mean':       np.mean([r['mae']      for r in raw], axis=0),
+                'mae_std':        np.std( [r['mae']      for r in raw], axis=0),
+                'rmse_mean':      np.mean([r['rmse']     for r in raw], axis=0),
+                'rmse_std':       np.std( [r['rmse']     for r in raw], axis=0),
+                'nlpd_mean':      np.mean([r['nlpd']     for r in raw], axis=0),
+                'nlpd_std':       np.std( [r['nlpd']     for r in raw], axis=0),
+                'distance_mean':  np.mean([r['distance'] for r in raw], axis=0),
+                'distance_std':   np.std( [r['distance'] for r in raw], axis=0),
                 'raw': list(raw),
             }
         print("Loaded saved experiment results.")
@@ -425,17 +294,17 @@ if __name__ == "__main__":
         N = config.N_STEPS
         rng = np.random.default_rng(0)
         raw_results = {}
-        for i, agent_name in enumerate(['ThompsonSampling', 'GP_UCB', 'Random']):
-            base = np.linspace(200, 50 + i * 15, N)
+        for i, agent_name in enumerate(['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random']):
+            base = np.linspace(1.5, 0.2 + i * 0.1, N)
             raw_results[agent_name] = {
-                'uncertainty_mean': base,
-                'uncertainty_std':  np.ones(N) * 10,
-                'coverage_mean':    np.clip(np.linspace(0.05, 0.85 - i * 0.05, N), 0, 1),
-                'coverage_std':     np.ones(N) * 0.04,
-                'distance_mean':    np.linspace(0, 12 - i, N),
-                'distance_std':     np.ones(N) * 0.8,
-                'steps_to_coverage_mean': float(120 + i * 15),
-                'steps_to_coverage_std':  float(30.0),
+                'mae_mean':       base,
+                'mae_std':        np.ones(N) * 0.05,
+                'rmse_mean':      base * 1.2,
+                'rmse_std':       np.ones(N) * 0.06,
+                'nlpd_mean':      np.linspace(2.0, -0.5 + i * 0.2, N),
+                'nlpd_std':       np.ones(N) * 0.1,
+                'distance_mean':  np.linspace(0, 12 - i, N),
+                'distance_std':   np.ones(N) * 0.8,
                 'raw': [],
             }
 
