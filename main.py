@@ -79,8 +79,6 @@ def _print_banner(n_steps):
     print(f"  {'Steps per episode':<28} {n_steps}")
     print(f"  {'Independent seeds':<28} {config.N_SEEDS}")
     print(f"  {'Movement cost λ':<28} {config.LAMBDA_COST}")
-    print(f"  {'Coverage threshold σ':<28} {config.COVERAGE_THRESHOLD}")
-    print(f"  {'Coverage target':<28} {config.COVERAGE_TARGET * 100:.0f} %")
     print(f"  {'Global random seed':<28} {config.RANDOM_STATE}")
     print(f"  {'Results directory':<28} {config.RESULTS_DIR}")
     print("=" * width)
