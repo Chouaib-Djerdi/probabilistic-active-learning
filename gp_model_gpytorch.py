@@ -226,6 +226,34 @@ class GPModelGPyTorch:
             return np.zeros(n), np.ones(n)
         return self._posterior(coords)
 
+    def get_posterior_covariance(self, coords):
+        """Return the full joint posterior covariance matrix as a torch.Tensor.
+
+        Args:
+            coords (np.ndarray): Query locations, shape (N, 2).
+
+        Returns:
+            torch.Tensor: The (N, N) joint covariance matrix on the active device.
+        """
+        test_x = torch.as_tensor(
+            np.asarray(coords, dtype=float), dtype=torch.float32, device=self.device
+        )
+        if not self.is_fitted:
+            # Prior covariance: plain RBFKernel
+            covar_module = gpytorch.kernels.RBFKernel().to(self.device)
+            covar_module.lengthscale = self._LENGTH_SCALE
+            with torch.no_grad():
+                covar = covar_module(test_x).evaluate()
+            return covar
+
+        with torch.no_grad(), gpytorch.settings.fast_pred_var():
+            f = self._model(test_x)
+            covar_norm = f.covariance_matrix
+
+        # Map back to original target scale: Cov(y) = y_std^2 * Cov(y_norm)
+        covar = covar_norm * (self._y_std ** 2)
+        return covar
+
     def sample_posterior(self, coords):
         """Draw one marginal posterior sample at the given coordinates.
 

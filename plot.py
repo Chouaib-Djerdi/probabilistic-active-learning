@@ -16,12 +16,14 @@ _COLORS = {
     'ThompsonSampling': '#1f77b4',   # muted blue
     'GP_UCB':           '#ff7f0e',   # muted orange
     'Random':           '#2ca02c',   # muted green
+    'IVR':              '#9467bd',   # muted purple
 }
 _LABELS = {
     'MaxVariance':      'Max Variance',
     'ThompsonSampling': 'Thompson Sampling',
     'GP_UCB':           'GP-UCB',
     'Random':           'Random',
+    'IVR':              'IVR',
 }
 
 # Shared imshow kwargs for every field/map panel.
@@ -272,7 +274,7 @@ if __name__ == "__main__":
     # --- Load real results or synthesise dummy data ---
     try:
         raw_results = {}
-        for agent_name in ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random']:
+        for agent_name in ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random', 'IVR']:
             raw = np.load(
                 os.path.join(config.DATA_DIR, f'{agent_name}_raw.npy'),
                 allow_pickle=True,
@@ -294,7 +296,7 @@ if __name__ == "__main__":
         N = config.N_STEPS
         rng = np.random.default_rng(0)
         raw_results = {}
-        for i, agent_name in enumerate(['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random']):
+        for i, agent_name in enumerate(['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random', 'IVR']):
             base = np.linspace(1.5, 0.2 + i * 0.1, N)
             raw_results[agent_name] = {
                 'mae_mean':       base,

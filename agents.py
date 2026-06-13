@@ -12,6 +12,7 @@ Legacy / Baselines:
 from abc import ABC, abstractmethod
 
 import numpy as np
+import torch
 
 import config
 
@@ -282,6 +283,62 @@ class GPUCBAgent(BaseAgent):
         return all_coords[np.argmax(adjusted)]
 
 
+# ======================================================================
+# Informative Vector Routing (IVR) agent
+# ======================================================================
+
+class IVRAgent(BaseAgent):
+    """Information-theoretic look-ahead agent for global reconstruction.
+
+    Evaluates the conditional variance reduction across the entire grid for
+    every candidate observation point simultaneously. Selects the candidate
+    that maximally reduces the total posterior variance using vectorized
+    PyTorch operations.
+    """
+
+    def select_next(self, all_coords, gp_model):
+        """Select the coordinate that maximises global variance reduction.
+
+        Variance reduction from observing x on target x' is:
+            K(x', x)^2 / (K(x, x) + noise_std^2)
+
+        Args:
+            all_coords (np.ndarray): All grid coordinates, shape (N, 2).
+            gp_model   (GPModelGPyTorch): Current GP belief over the field.
+
+        Returns:
+            np.ndarray: Selected grid coordinate, shape (2,).
+        """
+        # Fetch the full (N, N) posterior covariance matrix
+        K = gp_model.get_posterior_covariance(all_coords)
+
+        # Compute variance reductions simultaneously using PyTorch vectorization
+        diag_K = torch.diagonal(K)
+        noise_var = config.NOISE_STD ** 2
+
+        # Sum of K^2 over columns (dim=0), divided by diagonal + noise
+        variance_gains = torch.sum(K ** 2, dim=0) / (diag_K + noise_var)
+
+        # Apply unvisited coordinate boolean masks
+        visited_set = {tuple(p) for p in self.path}
+        unvisited_mask = torch.tensor(
+            [tuple(c) not in visited_set for c in all_coords],
+            dtype=torch.bool,
+            device=K.device
+        )
+        
+        # Penalise visited points heavily
+        variance_gains[~unvisited_mask] = float('-inf')
+
+        # Convert back to numpy for legacy movement cost function
+        gains_np = variance_gains.cpu().numpy()
+
+        # Apply movement costs
+        adjusted_scores = self._apply_movement_cost(gains_np, all_coords)
+
+        return all_coords[np.argmax(adjusted_scores)]
+
+
 # ----------------------------------------------------------------------
 # Manual verification — run: python3 agents.py
 # ----------------------------------------------------------------------
@@ -305,6 +362,7 @@ if __name__ == "__main__":
         ("ThompsonSampling", ThompsonSamplingAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
         ("GP-UCB",           GPUCBAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
         ("Random",           RandomAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
+        ("IVR",              IVRAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
     ]
 
     for name, agent in agents:

@@ -10,7 +10,7 @@ import metrics
 from environment import ScalarFieldEnvironment
 from gp_factory import make_gp_model
 from agents import (
-    ThompsonSamplingAgent, GPUCBAgent, RandomAgent, MaxVarianceAgent,
+    ThompsonSamplingAgent, GPUCBAgent, RandomAgent, MaxVarianceAgent, IVRAgent,
 )
 
 
@@ -182,6 +182,7 @@ def run_all_experiments():
         (ThompsonSamplingAgent, 'ThompsonSampling', {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST}),
         (GPUCBAgent,            'GP_UCB',           {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST, 'kappa': 2.0}),
         (RandomAgent,           'Random',           {**shared_kwargs, 'lambda_cost': 0.0}),
+        (IVRAgent,              'IVR',              {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST}),
     ]
 
     all_results = {}
@@ -237,6 +238,8 @@ def run_ablation():
          {'grid_size': config.GRID_SIZE, 'lambda_cost': config.LAMBDA_COST, 'kappa': 2.0}),
         (RandomAgent, 'Random',
          {'grid_size': config.GRID_SIZE, 'lambda_cost': 0.0}),
+        (IVRAgent, 'IVR',
+         {'grid_size': config.GRID_SIZE, 'lambda_cost': config.LAMBDA_COST}),
     ]
 
     _orig_n_steps     = config.N_STEPS
@@ -274,13 +277,13 @@ def run_ablation():
         config.N_GAUSSIANS = _orig_n_gaussians
 
     # --- Summary table ---
-    w = 92
+    w = 108
     print('\n' + '=' * w)
-    print(f"{'Condition':<18} | {'MaxVar':>14} | {'Thompson':>14} | {'GP-UCB':>14} | {'Random':>14}")
+    print(f"{'Condition':<18} | {'MaxVar':>14} | {'Thompson':>14} | {'GP-UCB':>14} | {'Random':>14} | {'IVR':>14}")
     print('=' * w)
     for row in ablation_results:
         parts = [f"{row['label']:<18}"]
-        for aname in ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random']:
+        for aname in ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random', 'IVR']:
             a = row['agents'][aname]
             parts.append(f"{a['mean']:.4f} ±{a['std']:.4f}")
         print(' | '.join(parts))
