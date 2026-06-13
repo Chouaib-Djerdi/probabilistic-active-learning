@@ -1,7 +1,7 @@
-"""GPyTorch exact-GP belief model — a drop-in alternative to gp_model.GPModel.
+"""GPyTorch exact-GP belief model for global field reconstruction.
 
-This module mirrors the public interface of the scikit-learn ``GPModel`` so
-the agents and the experiment runner can use either backend unchanged:
+This is the project's sole GP backend.  It exposes the following interface
+used by agents and the experiment runner:
 
     update(coord, value)            -> record an observation and refit
     predict(coords)                 -> (mean, std)
@@ -14,14 +14,12 @@ the agents and the experiment runner can use either backend unchanged:
 Design notes
 ------------
 * The model is an exact GP (``gpytorch.models.ExactGP``): the posterior is
-  computed analytically from the full kernel matrix, exactly like the
-  scikit-learn model.  As with that model there is no incremental update —
-  every ``update`` rebuilds the GP on all data so far.  The small observation
-  budget keeps the O(n^3) solve cheap.
-* Hyperparameters are *fixed*, not trained, to match the scikit-learn model's
-  configuration (RBF length_scale=0.12, known observation noise) and to keep
-  each update deterministic and fast.  Targets are standardised before
-  fitting (the analogue of scikit-learn's ``normalize_y=True``) and predictions
+  computed analytically from the full kernel matrix.  There is no incremental
+  update — every ``update`` rebuilds the GP on all data so far.  The small
+  observation budget keeps the O(n³) solve cheap.
+* Hyperparameters are *fixed* (RBF length-scale = ``config.GP_LENGTH_SCALE``,
+  known observation noise) to keep each update deterministic and fast.
+  Targets are z-scored before fitting (zero mean, unit std) and predictions
   are mapped back to the original scale.
 * CUDA is used automatically when available, otherwise CPU.  At our data size
   the GPU may not be faster — kernel matrices are tiny and host<->device
@@ -79,9 +77,9 @@ def device_description():
 class _ExactGPModel(gpytorch.models.ExactGP):
     """Minimal exact GP: zero constant mean + plain RBF kernel.
 
-    Uses a bare ``RBFKernel`` (no ``ScaleKernel`` wrapper) to match the
-    scikit-learn ``RBF(length_scale=0.12)`` kernel exactly in the standardised
-    target space.  Hyperparameters are set externally and left untrained.
+    Uses a bare ``RBFKernel`` (no ``ScaleKernel`` wrapper) with unit output
+    amplitude in the standardised target space.  Hyperparameters are set
+    externally via ``config.GP_LENGTH_SCALE`` and left untrained.
     """
 
     def __init__(self, train_x, train_y, likelihood):
@@ -96,11 +94,11 @@ class _ExactGPModel(gpytorch.models.ExactGP):
 
 
 class GPModelGPyTorch:
-    """GPyTorch-backed belief model mirroring ``gp_model.GPModel``."""
+    """GPyTorch-backed belief model for global field reconstruction."""
 
-    # RBF length-scale read from the central config so both backends stay in sync.
-    # No _OUTPUT_SCALE: plain RBFKernel has unit amplitude, matching sklearn's
-    # RBF kernel in the standardised (normalize_y=True) target space.
+    # RBF length-scale read from the central config.
+    # No _OUTPUT_SCALE: plain RBFKernel has unit amplitude in the
+    # standardised (z-scored) target space.
     _LENGTH_SCALE = config.GP_LENGTH_SCALE
 
     def __init__(self):
@@ -153,11 +151,10 @@ class GPModelGPyTorch:
     def _rebuild(self):
         """Reconstruct the GP, likelihood, and standardised training tensors.
 
-        Matches scikit-learn's ``normalize_y=True`` behaviour exactly:
+        Target standardisation procedure:
           - Targets are z-scored (zero mean, unit std) before fitting.
           - The prior mean is fixed at 0 in the standardised space.
-          - The RBF kernel has unit output-scale in the standardised space
-            (equivalent to sklearn's RBF with amplitude = data std).
+          - The RBF kernel has unit output-scale in the standardised space.
           - Observation noise is expressed in standardised units.
         """
         X = np.array(self.observed_coords)          # (n, 2)
@@ -177,10 +174,10 @@ class GPModelGPyTorch:
         likelihood = gpytorch.likelihoods.GaussianLikelihood()
         model = _ExactGPModel(train_x, train_y, likelihood)
 
-        # Fix hyperparameters — no gradient-based training, mirroring sklearn:
-        #   length_scale = 0.12  (fixed, same as sklearn RBF)
-        #   mean         = 0.0   (ZeroMean matches normalize_y=True prior)
-        #   noise        = (NOISE_STD / y_std)^2  (expressed in std-units)
+        # Fix hyperparameters — no gradient-based training:
+        #   length_scale = config.GP_LENGTH_SCALE  (fixed RBF length-scale)
+        #   mean         = 0.0   (ZeroMean in standardised space)
+        #   noise        = (NOISE_STD / y_std)²  (expressed in std-units)
         model.covar_module.lengthscale = self._LENGTH_SCALE
         likelihood.noise = noise_var
 
@@ -196,9 +193,8 @@ class GPModelGPyTorch:
         """Return latent posterior (mean, std) tensors on CPU as numpy arrays.
 
         Uses the latent function posterior (not the observation likelihood) so
-        that uncertainty shrinks toward zero in well-observed regions — matching
-        the scikit-learn model's ``return_std`` behaviour that the coverage and
-        uncertainty metrics rely on.
+        that uncertainty shrinks toward zero in well-observed regions, which
+        the reconstruction quality metrics (MAE, RMSE, NLPD) rely on.
         """
         test_x = torch.as_tensor(
             np.asarray(coords, dtype=float), dtype=torch.float32, device=self.device

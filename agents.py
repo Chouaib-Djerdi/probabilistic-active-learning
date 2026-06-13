@@ -288,7 +288,7 @@ class GPUCBAgent(BaseAgent):
 
 if __name__ == "__main__":
     from environment import ScalarFieldEnvironment
-    from gp_model import GPModel
+    from gp_factory import make_gp_model
 
     N_TEST_STEPS = 20
 
@@ -301,13 +301,14 @@ if __name__ == "__main__":
     all_coords = env.get_all_coords()
 
     agents = [
+        ("MaxVariance",      MaxVarianceAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
         ("ThompsonSampling", ThompsonSamplingAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
-        ("Random",           RandomAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
         ("GP-UCB",           GPUCBAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
+        ("Random",           RandomAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
     ]
 
     for name, agent in agents:
-        gp = GPModel()
+        gp = make_gp_model()
         for _ in range(N_TEST_STEPS):
             coord       = agent.select_next(all_coords, gp)
             noisy, _    = env.observe(coord)
@@ -320,3 +321,4 @@ if __name__ == "__main__":
             f"  path_shape={path.shape}"
             f"  n_obs={gp.n_observations}"
         )
+

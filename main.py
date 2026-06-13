@@ -1,13 +1,13 @@
 """Probabilistic Active Learning — main experiment entry point.
 
-This script runs the full comparison between Thompson Sampling, GP-UCB,
-and Random exploration agents on a 2D scalar field mapping task.  It
-orchestrates four stages in sequence:
+This script runs the full comparison between MaxVariance, Thompson Sampling,
+GP-UCB, and Random exploration agents on a 2D scalar field reconstruction
+task.  It orchestrates four stages in sequence:
 
     1. Configuration — optional CLI override of N_STEPS for quick runs.
-    2. Experiment    — multi-seed episode loop for all three agents,
-                       producing per-step metric arrays and raw results
-                       serialised to results/data/.
+    2. Experiment    — multi-seed episode loop for all four agents,
+                       producing per-step metric arrays (MAE, RMSE, NLPD)
+                       and raw results serialised to results/data/.
     3. Visualisation — publication-quality figures written to
                        results/figures/.
     4. Summary       — total runtime and a list of every generated file.

@@ -13,7 +13,8 @@ class ScalarFieldEnvironment:
     a regular grid_size x grid_size lattice.
     """
 
-    def __init__(self, grid_size, n_gaussians, noise_std, seed):
+    def __init__(self, grid_size, n_gaussians, noise_std, seed,
+                 width_range=(0.05, 0.15)):
         """Construct the environment and generate the hidden scalar field.
 
         A reproducible RNG is created from ``seed`` and used for both the
@@ -21,13 +22,16 @@ class ScalarFieldEnvironment:
         with the same seed are identical.
 
         Args:
-            grid_size   (int):   Number of grid cells per side.
-            n_gaussians (int):   Number of Gaussian basis functions summed to
-                                 form the hidden field.
-            noise_std   (float): Standard deviation of the Gaussian observation
-                                 noise added to every query.
-            seed        (int):   Integer seed for the numpy RNG.
+            grid_size   (int):         Number of grid cells per side.
+            n_gaussians (int):         Number of Gaussian basis functions summed
+                                       to form the hidden field.
+            noise_std   (float):       Standard deviation of the Gaussian
+                                       observation noise added to every query.
+            seed        (int):         Integer seed for the numpy RNG.
+            width_range (tuple):       (min, max) uniform range for Gaussian
+                                       widths.  Defaults to (0.05, 0.15).
         """
+        self.width_range = width_range
         self.grid_size = grid_size
         self.noise_std = noise_std
         self.rng = np.random.default_rng(seed)  # single source of randomness
@@ -46,7 +50,7 @@ class ScalarFieldEnvironment:
         for _ in range(n_gaussians):
             cx, cy = self.rng.uniform(0.0, 1.0, size=2)   # random center
             amp    = self.rng.uniform(0.5, 1.5)            # random amplitude
-            width  = self.rng.uniform(0.05, 0.15)           # random spread
+            width  = self.rng.uniform(*self.width_range)       # random spread
 
             # Evaluate this Gaussian bump over the entire grid.
             field += amp * np.exp(
