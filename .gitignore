@@ -3,9 +3,9 @@ __pycache__/
 .env
 venv/
 .venv/
-results/*.png
-results/*.gif
-results/*.npy
+results/**/*.png
+results/**/*.gif
+results/**/*.npy
 *.egg-info/
 .DS_Store
 .idea/
