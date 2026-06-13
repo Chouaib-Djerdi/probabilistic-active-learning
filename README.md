@@ -139,6 +139,20 @@ All figures are written to `results/figures/` and raw episode data to
 `results/data/`.  See [results/RESULTS.md](results/RESULTS.md) for a
 description of every figure.
 
+### Automated Archival Framework
+
+To snapshot a completed experiment run, use the automated archiver:
+
+```bash
+python archive_run.py <folder_name>
+```
+
+This utility performs the following:
+- Snapshots `config.py` into `config_snapshot.py`.
+- Copies all binary arrays and figures from the `results/` directory.
+- Parses the `.npy` data vectors to compute final metrics across seeds.
+- Compiles an automated Markdown summary report directly inside `archive_results/<folder_name>/run_summary.md`.
+
 ### CLI Flags
 
 | Flag | Type | Default | Effect |

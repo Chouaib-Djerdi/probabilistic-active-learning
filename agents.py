@@ -88,26 +88,31 @@ class BaseAgent(ABC):
         self.step_count += 1
 
     def _apply_movement_cost(self, scores, candidate_coords):
-        """Subtract a distance penalty from acquisition scores.
-
-        ``lambda_cost`` balances information gain against navigational
-        efficiency: a value of 0 ignores distance entirely (pure information
-        seeker), while a large value keeps the agent near its current position
-        (efficient but potentially myopic).  The tuned default of 0.1 on a
-        [0,1]-normalised grid imposes a mild preference for nearby candidates
-        without dominating the information signal.
-
-        Args:
-            scores           (np.ndarray): Raw acquisition scores, shape (N,).
-            candidate_coords (np.ndarray): Corresponding coordinates, shape (N, 2).
-
-        Returns:
-            np.ndarray: Distance-penalised scores, shape (N,).
-        """
-        distances = np.linalg.norm(
-            candidate_coords - self.current_position, axis=1
-        )  # Euclidean distance from current position to every candidate
-        return scores - self.lambda_cost * distances
+        # 1. Isolate only valid, finite utility scores (ignore -inf masks)
+        finite_mask = np.isfinite(scores)
+        
+        # Fallback safety check if an episode is completely exhausted
+        if not np.any(finite_mask):
+            return scores
+            
+        # 2. Create a clean array copy to preserve original masking
+        norm_scores = np.array(scores, dtype=np.float64)
+        
+        # 3. Compute min-max limits strictly over unvisited, finite space
+        min_s = np.min(scores[finite_mask])
+        max_s = np.max(scores[finite_mask])
+        score_range = max_s - min_s
+        
+        if score_range > 1e-8:
+            norm_scores[finite_mask] = (scores[finite_mask] - min_s) / score_range
+        else:
+            norm_scores[finite_mask] = 0.0  # Safe fallback if all unvisited choices are uniform
+            
+        # 4. Calculate spatial Euclidean distance vectors
+        distances = np.linalg.norm(candidate_coords - self.current_position, axis=1)
+        
+        # 5. Subtract the regularized cost (masked values remain -inf and are ignored)
+        return norm_scores - (self.lambda_cost * distances)
 
     def get_path(self):
         """Return the full trajectory as a 2-D array.
