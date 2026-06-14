@@ -33,66 +33,33 @@ Four agents are evaluated and compared:
 
 ---
 
-## Project Structure
-
-```
+## System Architecture Map
+```text
 probabilistic-active-learning/
-├── main.py                   # Single entry point — runs the full pipeline
-├── run.sh                    # Convenience wrapper: bash run.sh [--steps N]
-├── config.py                 # All experiment hyperparameters
-├── environment.py            # 2D scalar field with noisy observation model
-├── gp_model_gpytorch.py      # GPyTorch exact-GP belief model
-├── gp_factory.py             # Factory that instantiates the GP backend
-├── agents.py                 # MaxVariance, Thompson Sampling, GP-UCB, Random
-├── metrics.py                # MAE, RMSE, NLPD — pure NumPy, no GP dependency
-├── experiment.py             # Multi-seed episode loop and metric collection
-├── plot.py                   # Publication-quality figure generation
-├── requirements.txt          # Pinned Python dependencies
-└── results/
-    ├── RESULTS.md            # Description of every generated figure
-    ├── figures/              # Generated plots (PNG)
-    │   ├── mae_curves.png    # MAE vs step (primary reconstruction metric)
-    │   ├── rmse_curves.png   # RMSE vs step
-    │   ├── nlpd_curves.png   # NLPD vs step (calibration quality)
-    │   ├── distance_comparison.png   # Total path length bar chart
-    │   ├── gp_state_step025.png      # GP belief at step 25
-    │   ├── gp_state_step100.png      # GP belief at step 100
-    │   ├── gp_state_step200.png      # GP belief at step 200
-    │   ├── exploration_sequence.png  # Four-panel path progression
-    │   └── true_field.png            # Ground truth scalar field
-    └── data/                 # Serialised raw results (.npy, one per agent)
-```
-
----
-
-## Technical Architecture & Data Flow
-
-```
-config.py ──────────────────────────────────────────────────────────┐
-  │                                                                 │
-  ├─→ environment.py    ScalarFieldEnvironment                      │
-  │     └─ get_all_coords(), observe(), get_true_field()            │
-  │                                                                 │
-  ├─→ gp_model_gpytorch.py    GPModelGPyTorch                      │
-  │     └─ update(), predict(), sample_posterior()                  │
-  │                                                                 │
-  ├─→ gp_factory.py    make_gp_model()                             │
-  │     └─ instantiates GPModelGPyTorch                             │
-  │                                                                 │
-  ├─→ agents.py    BaseAgent → {MaxVariance, TS, UCB, Random}      │
-  │     └─ select_next(), move(), _apply_movement_cost()            │
-  │                                                                 │
-  ├─→ metrics.py    compute_mae(), compute_rmse(), compute_nlpd()  │
-  │                                                                 │
-  ├─→ experiment.py                                                 │
-  │     └─ run_single_episode() → run_experiment() →                │
-  │        run_all_experiments()                                    │
-  │     └─ Imports: environment, gp_factory, agents, metrics        │
-  │     └─ Serialises raw .npy per agent to results/data/           │
-  │                                                                 │
-  └─→ main.py    (entry point)                                     │
-        └─ Imports: experiment, plot, environment, gp_factory       │
-        └─ Calls run_all_experiments() then generate_all_figures()  │
+│
+├── core/ ──────────────────────────── # Core Math & Active Learning Modules
+│   ├── __init__.py
+│   ├── agents.py                     # Acquisition Policies (IVR, MaxVar, UCB, TS)
+│   ├── environment.py                # Synthetic Gaussian Scalar Field Environment
+│   ├── gp_model_gpytorch.py          # Vectorized GPyTorch Model Interface Wrap
+│   ├── gp_factory.py                 # Backend Instantiation Layer
+│   ├── metrics.py                    # Reconstruction Trackers (MAE, RMSE, NLPD)
+│   └── experiment.py                 # Multi-Seed Production Simulation Loops
+│
+├── utils/ ─────────────────────────── # Automation & Architectural MLOps
+│   ├── __init__.py
+│   ├── archive_run.py                # Non-volatile Data & Configuration Archiving
+│   ├── run_sweep.py                  # Multi-Parameter Lambda Constraints Sweeper
+│   └── plot.py                       # Pareto Frontier & Metrics Plotting Engines
+│
+├── results/ ───────────────────────── # Current Working Data Target (Git Ignored)
+├── archive_results/ ───────────────── # Frozen Milestone Data Repositories (Git Ignored)
+│
+├── config.py ──────────────────────── # Global Hyperparameters & Framework Settings
+├── main.py ────────────────────────── # Primary Simulation Execution Entry Point
+├── run.sh ─────────────────────────── # Shell Automation Routine
+├── requirements.txt                  # Python Dependency Specifications
+└── README.md                         # Framework System Documentation
 ```
 
 **Execution flow when `python main.py` is invoked:**
@@ -144,7 +111,7 @@ description of every figure.
 To snapshot a completed experiment run, use the automated archiver:
 
 ```bash
-python archive_run.py <folder_name>
+python utils/archive_run.py <folder_name>
 ```
 
 This utility performs the following:
@@ -194,7 +161,7 @@ navigational efficiency (total path length).
 
 Follow these steps to integrate a custom acquisition function:
 
-### Step 1 — Create the agent class (`agents.py`)
+### Step 1 — Create the agent class (`core/agents.py`)
 
 Subclass `BaseAgent` and implement `select_next()`:
 
@@ -220,7 +187,7 @@ The GP model exposes these methods for your acquisition function:
 - `predict(coords)` → `(mean, std)` arrays of shape `(N,)`
 - `sample_posterior(coords)` → one posterior draw, shape `(N,)`
 
-### Step 2 — Register the agent in `experiment.py`
+### Step 2 — Register the agent in `core/experiment.py`
 
 Add an entry to the `agent_configs` list inside `run_all_experiments()`:
 
@@ -234,7 +201,7 @@ agent_configs = [
 If your agent's `__init__` takes extra parameters (like GP-UCB's `kappa`),
 pass them in the kwargs dict.
 
-### Step 3 — Add a colour and label in `plot.py`
+### Step 3 — Add a colour and label in `utils/plot.py`
 
 Update the `_COLORS` and `_LABELS` dictionaries so your agent renders
 with a distinct colour and human-readable name in all charts:

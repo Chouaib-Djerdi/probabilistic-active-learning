@@ -33,10 +33,10 @@ import time
 import numpy as np
 
 import config
-from environment import ScalarFieldEnvironment
-from experiment import run_all_experiments
-from gp_factory import backend_device_description
-from plot import generate_all_figures
+from core.environment import ScalarFieldEnvironment
+from core.experiment import run_all_experiments
+from core.gp_factory import backend_device_description
+from utils.plot import generate_all_figures
 
 
 def _parse_args():

@@ -16,7 +16,7 @@ GP_LENGTH_SCALE = 0.19      # RBF kernel length-scale (shared by both backends)
 GP_TIMING_VERBOSE = False   # if True, the gpytorch backend prints every per-update fit time
 
 # --- Decision policy ---
-LAMBDA_COST = 0.0       # movement cost weight; 0 = pure information seeker
+LAMBDA_COST = 1.0       # movement cost weight; 0 = pure information seeker
 
 # --- Output paths ---
 RESULTS_DIR = "results/"

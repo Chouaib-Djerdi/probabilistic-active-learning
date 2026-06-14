@@ -16,7 +16,7 @@ def make_gp_model():
         predict, sample_posterior, get_mean_map, get_uncertainty_map,
         n_observations).
     """
-    from gp_model_gpytorch import GPModelGPyTorch
+    from core.gp_model_gpytorch import GPModelGPyTorch
     return GPModelGPyTorch()
 
 
@@ -27,5 +27,5 @@ def backend_device_description():
         str: e.g. ``"gpytorch (cuda — NVIDIA GeForce RTX 4060 Laptop GPU)"``
              or ``"gpytorch (cpu)"``.
     """
-    from gp_model_gpytorch import device_description
+    from core.gp_model_gpytorch import device_description
     return f"gpytorch ({device_description()})"

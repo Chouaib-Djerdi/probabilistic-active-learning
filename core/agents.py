@@ -349,8 +349,10 @@ class IVRAgent(BaseAgent):
 # ----------------------------------------------------------------------
 
 if __name__ == "__main__":
-    from environment import ScalarFieldEnvironment
-    from gp_factory import make_gp_model
+    import sys, os
+    sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+    from core.environment import ScalarFieldEnvironment
+    from core.gp_factory import make_gp_model
 
     N_TEST_STEPS = 20
 

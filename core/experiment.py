@@ -6,10 +6,10 @@ import numpy as np
 from tqdm import tqdm
 
 import config
-import metrics
-from environment import ScalarFieldEnvironment
-from gp_factory import make_gp_model
-from agents import (
+from core.metrics import compute_mae, compute_rmse, compute_nlpd
+from core.environment import ScalarFieldEnvironment
+from core.gp_factory import make_gp_model
+from core.agents import (
     ThompsonSamplingAgent, GPUCBAgent, RandomAgent, MaxVarianceAgent, IVRAgent,
 )
 
