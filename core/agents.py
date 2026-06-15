@@ -1,8 +1,18 @@
-"""Active learning agents: Thompson Sampling, GP-UCB, and Random."""
+"""Active learning agents for field reconstruction and Bayesian optimisation.
+
+Reconstruction-focused:
+    MaxVarianceAgent  — selects the point of maximum posterior uncertainty.
+
+Legacy / Baselines:
+    ThompsonSamplingAgent — posterior-sample argmax (BO).
+    GPUCBAgent            — upper-confidence-bound (BO).
+    RandomAgent           — uniform random (lower-bound baseline).
+"""
 
 from abc import ABC, abstractmethod
 
 import numpy as np
+import torch
 
 import config
 
@@ -78,26 +88,31 @@ class BaseAgent(ABC):
         self.step_count += 1
 
     def _apply_movement_cost(self, scores, candidate_coords):
-        """Subtract a distance penalty from acquisition scores.
-
-        ``lambda_cost`` balances information gain against navigational
-        efficiency: a value of 0 ignores distance entirely (pure information
-        seeker), while a large value keeps the agent near its current position
-        (efficient but potentially myopic).  The tuned default of 0.1 on a
-        [0,1]-normalised grid imposes a mild preference for nearby candidates
-        without dominating the information signal.
-
-        Args:
-            scores           (np.ndarray): Raw acquisition scores, shape (N,).
-            candidate_coords (np.ndarray): Corresponding coordinates, shape (N, 2).
-
-        Returns:
-            np.ndarray: Distance-penalised scores, shape (N,).
-        """
-        distances = np.linalg.norm(
-            candidate_coords - self.current_position, axis=1
-        )  # Euclidean distance from current position to every candidate
-        return scores - self.lambda_cost * distances
+        # 1. Isolate only valid, finite utility scores (ignore -inf masks)
+        finite_mask = np.isfinite(scores)
+        
+        # Fallback safety check if an episode is completely exhausted
+        if not np.any(finite_mask):
+            return scores
+            
+        # 2. Create a clean array copy to preserve original masking
+        norm_scores = np.array(scores, dtype=np.float64)
+        
+        # 3. Compute min-max limits strictly over unvisited, finite space
+        min_s = np.min(scores[finite_mask])
+        max_s = np.max(scores[finite_mask])
+        score_range = max_s - min_s
+        
+        if score_range > 1e-8:
+            norm_scores[finite_mask] = (scores[finite_mask] - min_s) / score_range
+        else:
+            norm_scores[finite_mask] = 0.0  # Safe fallback if all unvisited choices are uniform
+            
+        # 4. Calculate spatial Euclidean distance vectors
+        distances = np.linalg.norm(candidate_coords - self.current_position, axis=1)
+        
+        # 5. Subtract the regularized cost (masked values remain -inf and are ignored)
+        return norm_scores - (self.lambda_cost * distances)
 
     def get_path(self):
         """Return the full trajectory as a 2-D array.
@@ -182,6 +197,47 @@ class RandomAgent(BaseAgent):
 
 
 # ======================================================================
+# MaxVariance agent (global field reconstruction)
+# ======================================================================
+
+class MaxVarianceAgent(BaseAgent):
+    """Reconstruction agent that greedily reduces global posterior uncertainty.
+
+    At each step the agent moves to the grid point with the highest posterior
+    standard deviation (after subtracting a distance penalty).  This is the
+    simplest pure-exploration acquisition function: it directs observations
+    toward the most uncertain region of the field, which provably minimises
+    the integrated posterior variance under certain kernel regularity
+    conditions (Srinivas et al., 2010; Krause et al., 2008).
+
+    Unlike Thompson Sampling or GP-UCB, MaxVariance ignores the posterior
+    mean entirely — it has no notion of "exploitation".  This makes it the
+    ideal baseline for the field-reconstruction objective where the goal is
+    uniform uncertainty reduction rather than peak-finding.
+    """
+
+    def select_next(self, all_coords, gp_model):
+        """Select the coordinate with the highest penalised posterior std.
+
+        Acquisition score per candidate:
+            score(x) = σ(x) − λ · ‖x − x_current‖
+
+        where σ(x) is the GP posterior standard deviation and λ is the
+        movement cost weight from ``config.LAMBDA_COST``.
+
+        Args:
+            all_coords (np.ndarray): All grid coordinates, shape (N, 2).
+            gp_model   (GPModel):    Current GP belief over the field.
+
+        Returns:
+            np.ndarray: Selected grid coordinate, shape (2,).
+        """
+        _, std = gp_model.predict(all_coords)
+        adjusted = self._apply_movement_cost(std, all_coords)
+        return all_coords[np.argmax(adjusted)]
+
+
+# ======================================================================
 # GP-UCB agent
 # ======================================================================
 
@@ -232,13 +288,71 @@ class GPUCBAgent(BaseAgent):
         return all_coords[np.argmax(adjusted)]
 
 
+# ======================================================================
+# Informative Vector Routing (IVR) agent
+# ======================================================================
+
+class IVRAgent(BaseAgent):
+    """Information-theoretic look-ahead agent for global reconstruction.
+
+    Evaluates the conditional variance reduction across the entire grid for
+    every candidate observation point simultaneously. Selects the candidate
+    that maximally reduces the total posterior variance using vectorized
+    PyTorch operations.
+    """
+
+    def select_next(self, all_coords, gp_model):
+        """Select the coordinate that maximises global variance reduction.
+
+        Variance reduction from observing x on target x' is:
+            K(x', x)^2 / (K(x, x) + noise_std^2)
+
+        Args:
+            all_coords (np.ndarray): All grid coordinates, shape (N, 2).
+            gp_model   (GPModelGPyTorch): Current GP belief over the field.
+
+        Returns:
+            np.ndarray: Selected grid coordinate, shape (2,).
+        """
+        # Fetch the full (N, N) posterior covariance matrix
+        K = gp_model.get_posterior_covariance(all_coords)
+
+        # Compute variance reductions simultaneously using PyTorch vectorization
+        diag_K = torch.diagonal(K)
+        noise_var = config.NOISE_STD ** 2
+
+        # Sum of K^2 over columns (dim=0), divided by diagonal + noise
+        variance_gains = torch.sum(K ** 2, dim=0) / (diag_K + noise_var)
+
+        # Apply unvisited coordinate boolean masks
+        visited_set = {tuple(p) for p in self.path}
+        unvisited_mask = torch.tensor(
+            [tuple(c) not in visited_set for c in all_coords],
+            dtype=torch.bool,
+            device=K.device
+        )
+        
+        # Penalise visited points heavily
+        variance_gains[~unvisited_mask] = float('-inf')
+
+        # Convert back to numpy for legacy movement cost function
+        gains_np = variance_gains.cpu().numpy()
+
+        # Apply movement costs
+        adjusted_scores = self._apply_movement_cost(gains_np, all_coords)
+
+        return all_coords[np.argmax(adjusted_scores)]
+
+
 # ----------------------------------------------------------------------
 # Manual verification — run: python3 agents.py
 # ----------------------------------------------------------------------
 
 if __name__ == "__main__":
-    from environment import ScalarFieldEnvironment
-    from gp_model import GPModel
+    import sys, os
+    sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+    from core.environment import ScalarFieldEnvironment
+    from core.gp_factory import make_gp_model
 
     N_TEST_STEPS = 20
 
@@ -251,13 +365,15 @@ if __name__ == "__main__":
     all_coords = env.get_all_coords()
 
     agents = [
+        ("MaxVariance",      MaxVarianceAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
         ("ThompsonSampling", ThompsonSamplingAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
-        ("Random",           RandomAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
         ("GP-UCB",           GPUCBAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
+        ("Random",           RandomAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
+        ("IVR",              IVRAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
     ]
 
     for name, agent in agents:
-        gp = GPModel()
+        gp = make_gp_model()
         for _ in range(N_TEST_STEPS):
             coord       = agent.select_next(all_coords, gp)
             noisy, _    = env.observe(coord)
@@ -270,3 +386,4 @@ if __name__ == "__main__":
             f"  path_shape={path.shape}"
             f"  n_obs={gp.n_observations}"
         )
+

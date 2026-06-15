@@ -1,13 +1,13 @@
 """Probabilistic Active Learning — main experiment entry point.
 
-This script runs the full comparison between Thompson Sampling, GP-UCB,
-and Random exploration agents on a 2D scalar field mapping task.  It
-orchestrates four stages in sequence:
+This script runs the full comparison between MaxVariance, Thompson Sampling,
+GP-UCB, and Random exploration agents on a 2D scalar field reconstruction
+task.  It orchestrates four stages in sequence:
 
     1. Configuration — optional CLI override of N_STEPS for quick runs.
-    2. Experiment    — multi-seed episode loop for all three agents,
-                       producing per-step metric arrays and raw results
-                       serialised to results/data/.
+    2. Experiment    — multi-seed episode loop for all four agents,
+                       producing per-step metric arrays (MAE, RMSE, NLPD)
+                       and raw results serialised to results/data/.
     3. Visualisation — publication-quality figures written to
                        results/figures/.
     4. Summary       — total runtime and a list of every generated file.
@@ -33,9 +33,10 @@ import time
 import numpy as np
 
 import config
-from environment import ScalarFieldEnvironment
-from experiment import run_all_experiments
-from plot import generate_all_figures
+from core.environment import ScalarFieldEnvironment
+from core.experiment import run_all_experiments
+from core.gp_factory import backend_device_description
+from utils.plot import generate_all_figures
 
 
 def _parse_args():
@@ -70,6 +71,7 @@ def _print_banner(n_steps):
     print("=" * width)
     print("  Probabilistic Active Learning — Experiment Runner")
     print("=" * width)
+    print(f"  {'GP backend / device':<28} {backend_device_description()}")
     print(f"  {'Grid size':<28} {config.GRID_SIZE} × {config.GRID_SIZE}"
           f"  ({config.GRID_SIZE ** 2} cells)")
     print(f"  {'Gaussians in field':<28} {config.N_GAUSSIANS}")
@@ -77,8 +79,6 @@ def _print_banner(n_steps):
     print(f"  {'Steps per episode':<28} {n_steps}")
     print(f"  {'Independent seeds':<28} {config.N_SEEDS}")
     print(f"  {'Movement cost λ':<28} {config.LAMBDA_COST}")
-    print(f"  {'Coverage threshold σ':<28} {config.COVERAGE_THRESHOLD}")
-    print(f"  {'Coverage target':<28} {config.COVERAGE_TARGET * 100:.0f} %")
     print(f"  {'Global random seed':<28} {config.RANDOM_STATE}")
     print(f"  {'Results directory':<28} {config.RESULTS_DIR}")
     print("=" * width)

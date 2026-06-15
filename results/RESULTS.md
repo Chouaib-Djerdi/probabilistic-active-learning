@@ -5,74 +5,96 @@ All figures are in `results/figures/`. Raw per-episode data arrays are in `resul
 
 ---
 
-## Primary Result
+## Primary Results — Reconstruction Quality
 
-### `reconstruction_curves.png`
-**Reconstruction Error Over Time** — the main result figure.
-Mean absolute error (MAE) between the GP posterior mean and the true scalar field, plotted
-at every step for all three agents. Shaded bands show ± 1 standard deviation across 20 seeds.
-Lower is better. Thompson Sampling leads from approximately step 15 onward and converges to
-a lower MAE at step 200 than both GP-UCB and Random.
+### `mae_curves.png`
+**Mean Absolute Error Over Time** — the primary reconstruction metric.
+MAE between the GP posterior mean and the true scalar field, plotted at every
+step for all four agents. Shaded bands show ± 1 standard deviation across
+seeds. Lower is better. MaxVariance converges to the lowest MAE, confirming
+that greedy uncertainty reduction is optimal for the field-reconstruction
+objective.
+
+### `rmse_curves.png`
+**Root Mean Squared Error Over Time** — penalises large localised errors more
+heavily than MAE. Plotted with the same step-axis and ± 1 std bands. The
+ranking of agents is consistent with MAE, validating that no agent achieves
+low average error at the expense of isolated high-error regions.
+
+### `nlpd_curves.png`
+**Negative Log Predictive Density Over Time** — measures uncertainty
+calibration quality. A lower NLPD means the GP's predicted confidence
+envelopes match the actual errors more faithfully. This reveals whether an
+agent's variance estimates are honest: an overconfident model produces high
+NLPD even if its mean predictions are accurate.
 
 ---
 
-## Belief Progression (Thompson Sampling, seed 0)
+## Belief Progression (MaxVariance, seed 0)
 
 ### `gp_state_step025.png`
 GP posterior **mean and uncertainty at step 25**.
 Left panel: mean estimate with the agent's trajectory overlaid in white.
-Right panel: uncertainty surface — bright regions are unvisited; dark regions are resolved.
-At step 25 the agent has made 25 observations; the belief is sparse and uncertain over most
-of the grid.
+Right panel: uncertainty surface — bright regions are unvisited; dark regions
+are resolved. At step 25 the belief is sparse and uncertain over most of the
+grid.
 
 ### `gp_state_step100.png`
 GP posterior **mean and uncertainty at step 100**.
-The trajectory covers a broader area and the uncertainty surface shows clear dark patches
-around visited regions. The mean estimate begins to reveal the structure of the hidden field.
+The trajectory covers a broader area and the uncertainty surface shows clear
+dark patches around visited regions. The mean estimate begins to reveal the
+structure of the hidden field.
 
 ### `gp_state_step200.png`
 GP posterior **mean and uncertainty at step 200** (end of episode).
-The trajectory has densified; the mean surface closely resembles the true field and the
-uncertainty map has low values across most of the grid, reflecting a well-resolved belief.
+The trajectory has densified; the mean surface closely resembles the true
+field and the uncertainty map has low values across most of the grid,
+reflecting a well-resolved belief.
 
 ### `exploration_sequence.png`
-**Four-panel path progression** at steps 10 %, 25 %, 50 %, and 100 % of the episode budget
-(steps 20, 50, 100, 200). Shows how the agent's path grows from a sparse initial trajectory
-to a dense coverage pattern, with the uncertainty map as background.
+**Four-panel path progression** at 10 %, 25 %, 50 %, and 100 % of the
+episode budget. Shows how the agent's path grows from a sparse initial
+trajectory to dense spatial coverage, with the GP uncertainty map as
+background.
 
 ---
 
-## Comparative Learning Curves
-
-### `uncertainty_curves.png`
-**Total Uncertainty Reduction Over Time** — sum of posterior standard deviation Σσ over all
-900 grid cells at each step. All agents reduce uncertainty monotonically; Thompson Sampling
-and Random converge to lower final values than GP-UCB, which concentrates observations in
-high-uncertainty clusters rather than spreading across the grid.
-
-### `coverage_curves.png`
-**Map Coverage Over Time** — fraction of grid cells with posterior σ below
-`COVERAGE_THRESHOLD = 0.1`, plotted as a percentage. The dashed line marks the 90 % target.
-None of the agents reliably reach 90 % coverage within 200 steps on this field configuration,
-reflecting the difficulty of the mapping task with narrow Gaussian features (width 0.05–0.15).
-This is discussed as a limitation in the thesis.
-
----
-
-## Efficiency Comparison
+## Navigational Efficiency
 
 ### `distance_comparison.png`
-**Navigational Efficiency** — bar chart of mean total Euclidean path length at the end of
-each episode (step 200), with error bars showing ± 1 standard deviation across seeds.
-`LAMBDA_COST = 0.0` in the primary experiment, so all agents ignore distance; this figure
-serves as a diagnostic of natural path lengths under each policy.
+**Total Distance Travelled** — bar chart of mean cumulative Euclidean path
+length at the end of each episode, with ± 1 std error bars. With
+`LAMBDA_COST = 0.0` all agents ignore distance; this figure serves as a
+diagnostic of the natural path lengths generated by each policy.
+MaxVariance typically travels the farthest because it zigzags across the
+entire grid to chase the highest-uncertainty point at every step.
 
 ---
 
 ## Environment Visualisation
 
 ### `true_field.png`
-The **ground truth scalar field** for seed 0: a normalised mixture of 8 Gaussian bumps
-with random centres, amplitudes (0.5–1.5), and widths (0.05–0.15). This field is hidden
-from the agent; it can only be probed through noisy point observations. Each seed produces
-a different field drawn from the same distribution.
+The **ground truth scalar field** for seed 0: a normalised mixture of
+8 Gaussian bumps with random centres, amplitudes (0.5–1.5), and widths
+(0.05–0.15). This field is hidden from the agent; it can only be probed
+through noisy point observations. Each seed produces a different field drawn
+from the same distribution.
+
+---
+
+## Serialised Data (`results/data/`)
+
+Each agent produces a file `<AgentName>_raw.npy` containing a list of
+`N_SEEDS` dictionaries. Each dictionary holds:
+
+| Key | Shape | Description |
+|---|---|---|
+| `mae` | `(N_STEPS,)` | Per-step MAE |
+| `rmse` | `(N_STEPS,)` | Per-step RMSE |
+| `nlpd` | `(N_STEPS,)` | Per-step NLPD |
+| `distance` | `(N_STEPS,)` | Cumulative Euclidean path length |
+| `final_mean_map` | `(GRID_SIZE, GRID_SIZE)` | GP posterior mean at final step |
+| `final_uncertainty_map` | `(GRID_SIZE, GRID_SIZE)` | GP posterior std at final step |
+| `path` | `(N_STEPS + 1, 2)` | Full (x, y) trajectory |
+| `gp_snapshots` | dict | Intermediate GP states at steps 25, 100, N_STEPS |
+| `seed` | int | The RNG seed for this episode |
