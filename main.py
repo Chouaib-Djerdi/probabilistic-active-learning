@@ -57,6 +57,13 @@ def _parse_args():
         metavar="N",
         help="Override config.N_STEPS for a quick test run.",
     )
+    parser.add_argument(
+        "--seeds",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Override config.N_SEEDS for a quick test run.",
+    )
     return parser.parse_args()
 
 
@@ -133,6 +140,8 @@ def main():
     # --- Apply CLI override before anything else reads config.N_STEPS ---
     if args.steps is not None:
         config.N_STEPS = args.steps
+    if args.seeds is not None:
+        config.N_SEEDS = args.seeds
 
     _print_banner(config.N_STEPS)
     _make_dirs()

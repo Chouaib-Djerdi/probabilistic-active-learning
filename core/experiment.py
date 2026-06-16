@@ -12,6 +12,7 @@ from core.gp_factory import make_gp_model
 from core.agents import (
     ThompsonSamplingAgent, GPUCBAgent, RandomAgent, MaxVarianceAgent, IVRAgent,
 )
+from core import cost_schedulers
 
 
 def run_single_episode(agent_class, agent_kwargs, seed, width_range=None):
@@ -86,9 +87,9 @@ def run_single_episode(agent_class, agent_kwargs, seed, width_range=None):
         # --- Metrics (computed after GP update so they reflect the new belief) ---
         mean, std = gp.predict(all_coords)
 
-        mae_curve[step]      = metrics.compute_mae(mean, true_field_flat)
-        rmse_curve[step]     = metrics.compute_rmse(mean, true_field_flat)
-        nlpd_curve[step]     = metrics.compute_nlpd(mean, std, true_field_flat)
+        mae_curve[step]      = compute_mae(mean, true_field_flat)
+        rmse_curve[step]     = compute_rmse(mean, true_field_flat)
+        nlpd_curve[step]     = compute_nlpd(mean, std, true_field_flat)
         cumulative_dist     += np.linalg.norm(coord - prev_pos)
         distance_curve[step] = cumulative_dist
 
@@ -178,11 +179,10 @@ def run_all_experiments():
     shared_kwargs = {'grid_size': config.GRID_SIZE}
 
     agent_configs = [
-        (MaxVarianceAgent,      'MaxVariance',      {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST}),
-        (ThompsonSamplingAgent, 'ThompsonSampling', {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST}),
-        (GPUCBAgent,            'GP_UCB',           {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST, 'kappa': 2.0}),
-        (RandomAgent,           'Random',           {**shared_kwargs, 'lambda_cost': 0.0}),
-        (IVRAgent,              'IVR',              {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST}),
+        (MaxVarianceAgent, 'MaxVariance_Static',      {**shared_kwargs, 'lambda_scheduler': cost_schedulers.static_lambda_scheduler}),
+        (MaxVarianceAgent, 'MaxVariance_BudgetDecay', {**shared_kwargs, 'lambda_scheduler': cost_schedulers.budget_decay_lambda_scheduler}),
+        (IVRAgent,         'IVR_Static',              {**shared_kwargs, 'lambda_scheduler': cost_schedulers.static_lambda_scheduler}),
+        (IVRAgent,         'IVR_BudgetDecay',         {**shared_kwargs, 'lambda_scheduler': cost_schedulers.budget_decay_lambda_scheduler}),
     ]
 
     all_results = {}
@@ -230,16 +230,11 @@ def run_ablation():
     ]
 
     agent_configs = [
-        (MaxVarianceAgent, 'MaxVariance',
-         {'grid_size': config.GRID_SIZE, 'lambda_cost': config.LAMBDA_COST}),
-        (ThompsonSamplingAgent, 'ThompsonSampling',
-         {'grid_size': config.GRID_SIZE, 'lambda_cost': config.LAMBDA_COST}),
-        (GPUCBAgent, 'GP_UCB',
-         {'grid_size': config.GRID_SIZE, 'lambda_cost': config.LAMBDA_COST, 'kappa': 2.0}),
-        (RandomAgent, 'Random',
-         {'grid_size': config.GRID_SIZE, 'lambda_cost': 0.0}),
-        (IVRAgent, 'IVR',
-         {'grid_size': config.GRID_SIZE, 'lambda_cost': config.LAMBDA_COST}),
+        (MaxVarianceAgent, 'MaxVariance', {'grid_size': config.GRID_SIZE}),
+        (ThompsonSamplingAgent, 'ThompsonSampling', {'grid_size': config.GRID_SIZE}),
+        (GPUCBAgent, 'GP_UCB', {'grid_size': config.GRID_SIZE, 'kappa': 2.0}),
+        (RandomAgent, 'Random', {'grid_size': config.GRID_SIZE}),
+        (IVRAgent, 'IVR', {'grid_size': config.GRID_SIZE}),
     ]
 
     _orig_n_steps     = config.N_STEPS

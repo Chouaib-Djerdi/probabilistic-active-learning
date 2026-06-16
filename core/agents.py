@@ -15,6 +15,7 @@ import numpy as np
 import torch
 
 import config
+from core import cost_schedulers
 
 
 # ======================================================================
@@ -29,7 +30,7 @@ class BaseAgent(ABC):
     implement ``select_next`` to provide their specific acquisition strategy.
     """
 
-    def __init__(self, environment, grid_size, lambda_cost):
+    def __init__(self, environment, grid_size, lambda_scheduler=cost_schedulers.static_lambda_scheduler):
         """Initialise shared agent state.
 
         The agent starts at the grid point closest to the centre of the unit
@@ -42,7 +43,7 @@ class BaseAgent(ABC):
         """
         self.environment = environment
         self.grid_size   = grid_size
-        self.lambda_cost = lambda_cost
+        self.lambda_scheduler = lambda_scheduler
 
         # Centre of linspace(0,1,grid_size) — the exact middle lattice point.
         centre_val = np.linspace(0, 1, grid_size)[grid_size // 2]
@@ -87,7 +88,9 @@ class BaseAgent(ABC):
         self.path.append(self.current_position.copy())
         self.step_count += 1
 
-    def _apply_movement_cost(self, scores, candidate_coords):
+    def _apply_movement_cost(self, scores, candidate_coords, gp_model):
+        lambda_t = self.lambda_scheduler(self.step_count, config.N_STEPS, gp_model)
+
         # 1. Isolate only valid, finite utility scores (ignore -inf masks)
         finite_mask = np.isfinite(scores)
         
@@ -112,7 +115,7 @@ class BaseAgent(ABC):
         distances = np.linalg.norm(candidate_coords - self.current_position, axis=1)
         
         # 5. Subtract the regularized cost (masked values remain -inf and are ignored)
-        return norm_scores - (self.lambda_cost * distances)
+        return norm_scores - (lambda_t * distances)
 
     def get_path(self):
         """Return the full trajectory as a 2-D array.
@@ -159,7 +162,7 @@ class ThompsonSamplingAgent(BaseAgent):
             np.ndarray: Selected grid coordinate, shape (2,).
         """
         sample   = gp_model.sample_posterior(all_coords)    # one draw from posterior
-        adjusted = self._apply_movement_cost(sample, all_coords)
+        adjusted = self._apply_movement_cost(sample, all_coords, gp_model)
         return all_coords[np.argmax(adjusted)]
 
 
@@ -233,7 +236,7 @@ class MaxVarianceAgent(BaseAgent):
             np.ndarray: Selected grid coordinate, shape (2,).
         """
         _, std = gp_model.predict(all_coords)
-        adjusted = self._apply_movement_cost(std, all_coords)
+        adjusted = self._apply_movement_cost(std, all_coords, gp_model)
         return all_coords[np.argmax(adjusted)]
 
 
@@ -250,19 +253,19 @@ class GPUCBAgent(BaseAgent):
     can be compared.
     """
 
-    def __init__(self, environment, grid_size, lambda_cost, kappa=2.0):
+    def __init__(self, environment, grid_size, lambda_scheduler=cost_schedulers.static_lambda_scheduler, kappa=2.0):
         """Initialise the GP-UCB agent.
 
         Args:
             environment  (ScalarFieldEnvironment): The 2D environment to explore.
             grid_size    (int):   Number of grid cells per side.
-            lambda_cost  (float): Weight applied to the movement cost term.
+            lambda_scheduler (callable): Dynamic cost scheduler.
             kappa        (float): Exploration parameter.  Higher values favour
                                   high-uncertainty regions; lower values exploit
                                   the current mean estimate more aggressively.
                                   Defaults to 2.0, a common practical choice.
         """
-        super().__init__(environment, grid_size, lambda_cost)
+        super().__init__(environment, grid_size, lambda_scheduler)
         self.kappa = kappa
 
     def select_next(self, all_coords, gp_model):
@@ -284,7 +287,7 @@ class GPUCBAgent(BaseAgent):
         """
         mean, std = gp_model.predict(all_coords)
         ucb      = mean + self.kappa * std  # upper confidence bound per candidate
-        adjusted = self._apply_movement_cost(ucb, all_coords)
+        adjusted = self._apply_movement_cost(ucb, all_coords, gp_model)
         return all_coords[np.argmax(adjusted)]
 
 
@@ -339,7 +342,7 @@ class IVRAgent(BaseAgent):
         gains_np = variance_gains.cpu().numpy()
 
         # Apply movement costs
-        adjusted_scores = self._apply_movement_cost(gains_np, all_coords)
+        adjusted_scores = self._apply_movement_cost(gains_np, all_coords, gp_model)
 
         return all_coords[np.argmax(adjusted_scores)]
 
@@ -365,11 +368,11 @@ if __name__ == "__main__":
     all_coords = env.get_all_coords()
 
     agents = [
-        ("MaxVariance",      MaxVarianceAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
-        ("ThompsonSampling", ThompsonSamplingAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
-        ("GP-UCB",           GPUCBAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
-        ("Random",           RandomAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
-        ("IVR",              IVRAgent(env, config.GRID_SIZE, config.LAMBDA_COST)),
+        ("MaxVariance",      MaxVarianceAgent(env, config.GRID_SIZE)),
+        ("ThompsonSampling", ThompsonSamplingAgent(env, config.GRID_SIZE)),
+        ("GP-UCB",           GPUCBAgent(env, config.GRID_SIZE)),
+        ("Random",           RandomAgent(env, config.GRID_SIZE)),
+        ("IVR",              IVRAgent(env, config.GRID_SIZE)),
     ]
 
     for name, agent in agents:

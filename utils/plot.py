@@ -14,19 +14,43 @@ plt.style.use('seaborn-v0_8-whitegrid')
 
 # Consistent colour and display-label mapping for all agents.
 _COLORS = {
-    'MaxVariance':      '#d62728',   # muted red
-    'ThompsonSampling': '#1f77b4',   # muted blue
-    'GP_UCB':           '#ff7f0e',   # muted orange
-    'Random':           '#2ca02c',   # muted green
-    'IVR':              '#9467bd',   # muted purple
+    'MaxVariance_Static':      '#d62728',   # muted red
+    'MaxVariance_BudgetDecay': '#ff9896',   # light red
+    'ThompsonSampling':        '#1f77b4',   # muted blue
+    'GP_UCB':                  '#ff7f0e',   # muted orange
+    'Random':                  '#2ca02c',   # muted green
+    'IVR_Static':              '#9467bd',   # muted purple
+    'IVR_BudgetDecay':         '#c5b0d5',   # light purple
 }
 _LABELS = {
-    'MaxVariance':      'Max Variance',
-    'ThompsonSampling': 'Thompson Sampling',
-    'GP_UCB':           'GP-UCB',
-    'Random':           'Random',
-    'IVR':              'IVR',
+    'MaxVariance_Static':      'Max Var (Static)',
+    'MaxVariance_BudgetDecay': 'Max Var (Decay)',
+    'ThompsonSampling':        'Thompson Sampling',
+    'GP_UCB':                  'GP-UCB',
+    'Random':                  'Random',
+    'IVR_Static':              'IVR (Static)',
+    'IVR_BudgetDecay':         'IVR (Decay)',
 }
+
+_FALLBACK_COLORS = plt.rcParams['axes.prop_cycle'].by_key()['color']
+_dynamic_color_idx = 0
+
+def get_color(agent_name):
+    """Retrieve a consistent color for an agent, dynamically assigning one if unknown."""
+    global _dynamic_color_idx
+    if agent_name in _COLORS:
+        return _COLORS[agent_name]
+    
+    color = _FALLBACK_COLORS[_dynamic_color_idx % len(_FALLBACK_COLORS)]
+    _COLORS[agent_name] = color  # Cache it so it stays consistent
+    _dynamic_color_idx += 1
+    return color
+
+def get_label(agent_name):
+    """Retrieve a clean display label for an agent, autogenerating one if unknown."""
+    if agent_name in _LABELS:
+        return _LABELS[agent_name]
+    return agent_name.replace('_', ' ')
 
 # Shared imshow kwargs for every field/map panel.
 _IMSHOW = dict(origin='lower', extent=[0, 1, 0, 1], aspect='auto')
@@ -87,8 +111,8 @@ def _plot_metric_curve(results_dict, metric_mean_key, metric_std_key, ylabel, ti
     steps = np.arange(1, config.N_STEPS + 1)
 
     for name, res in results_dict.items():
-        color = _COLORS.get(name, '#333333')
-        label = _LABELS.get(name, name)
+        color = get_color(name)
+        label = get_label(name)
         
         # We might be loading data that used a smaller N_STEPS for smoke tests
         # We need to slice the steps or pad the mean to ensure they match
@@ -128,8 +152,8 @@ def plot_distance_comparison(results_dict, save_path):
     names  = list(results_dict.keys())
     means  = [results_dict[n]['distance_mean'][-1] for n in names]
     stds   = [results_dict[n]['distance_std'][-1]  for n in names]
-    colors = [_COLORS.get(n, '#555555') for n in names]
-    labels = [_LABELS.get(n, n) for n in names]
+    colors = [get_color(n) for n in names]
+    labels = [get_label(n) for n in names]
 
     fig, ax = plt.subplots(figsize=(7, 5))
     x = np.arange(len(names))
@@ -176,11 +200,16 @@ def plot_exploration_sequence(episode_snapshots, save_path):
 
 def plot_ablation(ablation_results, save_path):
     """Save a grouped bar chart summarising the ablation study."""
-    # Updated to include MaxVariance
-    agent_names = ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random']
+    if not ablation_results:
+        return
+        
+    agent_names = list(ablation_results[0]['agents'].keys())
     n_groups    = len(ablation_results)
-    bar_w       = 0.18
-    offsets     = np.array([-1.5, -0.5, 0.5, 1.5]) * bar_w
+    
+    # Dynamically calculate bar width and offsets based on number of agents
+    n_agents = len(agent_names)
+    bar_w    = 0.8 / n_agents if n_agents > 0 else 0.18
+    offsets  = np.linspace(-0.4 + bar_w/2, 0.4 - bar_w/2, n_agents) if n_agents > 0 else []
 
     fig, ax = plt.subplots(figsize=(13, 6))
     x = np.arange(n_groups)
@@ -188,8 +217,8 @@ def plot_ablation(ablation_results, save_path):
     for agent_name, offset in zip(agent_names, offsets):
         means  = [r['agents'][agent_name]['mean'] for r in ablation_results]
         stds   = [r['agents'][agent_name]['std']  for r in ablation_results]
-        color  = _COLORS.get(agent_name, '#555555')
-        label  = _LABELS.get(agent_name, agent_name)
+        color  = get_color(agent_name)
+        label  = get_label(agent_name)
         ax.bar(x + offset, means, bar_w, yerr=stds, color=color, label=label,
                capsize=4, error_kw=dict(linewidth=1.2, ecolor='#333333'))
 
@@ -228,8 +257,10 @@ def generate_all_figures(results_dict, environment_sample):
     # --- Bar charts ---
     _save('distance_comparison.png', plot_distance_comparison, results_dict)
 
-    # --- Episode-level figures from the first MaxVariance run ---
-    agent_raw = results_dict.get('MaxVariance', {}).get('raw', [])
+    # --- Episode-level figures from the first available agent run ---
+    agent_names = list(results_dict.keys())
+    first_agent = agent_names[0] if agent_names else None
+    agent_raw = results_dict.get(first_agent, {}).get('raw', []) if first_agent else []
     if not agent_raw:
         print("  Skipping GP-state and exploration figures (no raw episodes found).")
         return
@@ -276,7 +307,12 @@ if __name__ == "__main__":
     # --- Load real results or synthesise dummy data ---
     try:
         raw_results = {}
-        for agent_name in ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random', 'IVR']:
+        data_files = [f for f in os.listdir(config.DATA_DIR) if f.endswith('_raw.npy')]
+        agent_names = [f.replace('_raw.npy', '') for f in data_files]
+        if not agent_names:
+            raise FileNotFoundError("No raw data files found.")
+            
+        for agent_name in agent_names:
             raw = np.load(
                 os.path.join(config.DATA_DIR, f'{agent_name}_raw.npy'),
                 allow_pickle=True,
@@ -298,7 +334,7 @@ if __name__ == "__main__":
         N = config.N_STEPS
         rng = np.random.default_rng(0)
         raw_results = {}
-        for i, agent_name in enumerate(['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random', 'IVR']):
+        for i, agent_name in enumerate(['AgentA', 'AgentB', 'AgentC']):
             base = np.linspace(1.5, 0.2 + i * 0.1, N)
             raw_results[agent_name] = {
                 'mae_mean':       base,

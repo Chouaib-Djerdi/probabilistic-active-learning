@@ -22,14 +22,17 @@ The system is composed of three tightly coupled layers:
   grid point and selects the one that best serves the agent's exploration or
   exploitation objective, optionally penalised by travel distance.
 
-Four agents are evaluated and compared:
+Five agents are implemented and compared:
 
 | Agent | Strategy | Objective |
 |---|---|---|
 | **Max Variance** | Greedy posterior-σ maximisation | Pure exploration — global uncertainty reduction |
+| **IVR** | Global variance reduction look-ahead | Information-theoretic, vectorised over full grid |
 | **Thompson Sampling** | Posterior-sample argmax | Implicit exploration–exploitation via sampling |
 | **GP-UCB** | Upper confidence bound (μ + κσ) | Explicit exploration–exploitation trade-off |
 | **Random** | Uniform random selection | Lower-bound baseline — no planning |
+
+All agents support **dynamic travel cost regularization** via a pluggable scheduler function that modulates the movement penalty λ at every step.
 
 ---
 
@@ -40,6 +43,7 @@ probabilistic-active-learning/
 ├── core/ ──────────────────────────── # Core Math & Active Learning Modules
 │   ├── __init__.py
 │   ├── agents.py                     # Acquisition Policies (IVR, MaxVar, UCB, TS)
+│   ├── cost_schedulers.py            # Pluggable Lambda Scheduler Functions
 │   ├── environment.py                # Synthetic Gaussian Scalar Field Environment
 │   ├── gp_model_gpytorch.py          # Vectorized GPyTorch Model Interface Wrap
 │   ├── gp_factory.py                 # Backend Instantiation Layer
@@ -64,12 +68,14 @@ probabilistic-active-learning/
 
 **Execution flow when `python main.py` is invoked:**
 
-1. Parse CLI flags (`--steps`), override `config.N_STEPS` if supplied.
-2. Print a configuration banner (backend, grid size, seeds, etc.).
-3. Call `run_all_experiments()` — for each of the 4 agents, run
+1. Parse CLI flags (`--steps`, `--seeds`), override `config.N_STEPS` / `config.N_SEEDS` if supplied.
+2. Print a configuration banner (backend, grid size, seeds, λ, etc.).
+3. Call `run_all_experiments()` — for each registered agent variant, run
    `N_SEEDS` independent episodes. Each episode creates a fresh
    environment, GP model, and agent, then loops for `N_STEPS` iterations
    of: select → move → observe → GP update → record metrics.
+   At every selection step, `BaseAgent._apply_movement_cost()` evaluates the
+   assigned `lambda_scheduler` to obtain the current λ before scoring candidates.
 4. Serialise raw per-episode dictionaries to `results/data/<Agent>_raw.npy`.
 5. Call `generate_all_figures()` to render publication-quality PNG charts.
 6. Print a runtime summary and list of generated figure files.
@@ -91,11 +97,11 @@ pip install -r requirements.txt
 ## Usage
 
 ```bash
-# Full experiment (200 steps × 20 seeds × 4 agents)
+# Full experiment (200 steps × 20 seeds)
 python main.py
 
-# Quick integration test
-python main.py --steps 20
+# Quick integration test (20 steps, 1 seed)
+python main.py --steps 20 --seeds 1
 
 # Via the shell wrapper
 bash run.sh
@@ -125,6 +131,7 @@ This utility performs the following:
 | Flag | Type | Default | Effect |
 |---|---|---|---|
 | `--steps N` | int | `None` (uses `config.N_STEPS`) | Override the observation budget per episode |
+| `--seeds N` | int | `None` (uses `config.N_SEEDS`) | Override the number of independent seeds |
 
 ### Key Hyperparameters (`config.py`)
 
@@ -138,7 +145,7 @@ This utility performs the following:
 | `GP_BACKEND` | `"gpytorch"` | GP implementation backend |
 | `GP_LENGTH_SCALE` | 0.19 | Fixed RBF kernel length-scale |
 | `GP_TIMING_VERBOSE` | `False` | Print per-update GP fit times |
-| `LAMBDA_COST` | 0.0 | Movement cost weight (0 = pure information seeker) |
+| `LAMBDA_COST` | 1.0 | Global movement penalty weight — resolved dynamically by cost schedulers at each step |
 
 ---
 
@@ -176,8 +183,8 @@ class MyCustomAgent(BaseAgent):
         # 2. Compute your acquisition score per candidate
         score = ...  # your custom logic here
 
-        # 3. Apply movement cost penalty (uses self.lambda_cost)
-        adjusted = self._apply_movement_cost(score, all_coords)
+        # 3. Apply movement cost penalty (uses self.lambda_scheduler)
+        adjusted = self._apply_movement_cost(score, all_coords, gp_model)
 
         # 4. Return the best candidate coordinate
         return all_coords[np.argmax(adjusted)]
@@ -189,41 +196,69 @@ The GP model exposes these methods for your acquisition function:
 
 ### Step 2 — Register the agent in `core/experiment.py`
 
-Add an entry to the `agent_configs` list inside `run_all_experiments()`:
+Add an entry to the `agent_configs` list inside `run_all_experiments()`.
+Pass a `lambda_scheduler` callable from `core/cost_schedulers.py`:
 
 ```python
+from core import cost_schedulers
+
 agent_configs = [
     # ... existing agents ...
-    (MyCustomAgent, 'MyCustom', {**shared_kwargs, 'lambda_cost': config.LAMBDA_COST}),
+    (MyCustomAgent, 'MyCustom', {
+        **shared_kwargs,
+        'lambda_scheduler': cost_schedulers.static_lambda_scheduler,
+    }),
 ]
 ```
 
 If your agent's `__init__` takes extra parameters (like GP-UCB's `kappa`),
 pass them in the kwargs dict.
 
-### Step 3 — Add a colour and label in `utils/plot.py`
-
-Update the `_COLORS` and `_LABELS` dictionaries so your agent renders
-with a distinct colour and human-readable name in all charts:
-
-```python
-_COLORS = {
-    # ... existing entries ...
-    'MyCustom': '#9467bd',   # muted purple
-}
-_LABELS = {
-    # ... existing entries ...
-    'MyCustom': 'My Custom Agent',
-}
-```
-
-### Step 4 — Run and verify
+### Step 3 — Run and verify
 
 ```bash
-python main.py --steps 20   # quick test
-python main.py               # full evaluation
+python main.py --steps 20 --seeds 1   # quick smoke test
+python main.py                         # full evaluation
 ```
 
 Your agent will automatically appear in all metric curves, the summary
-table, the distance bar chart, and the ablation study.
+table, and the distance bar chart. Colors and labels are assigned
+dynamically by `utils/plot.py` — no manual registration required.
+
+---
+
+## How to Add a New Cost Scheduler
+
+Cost schedulers live in `core/cost_schedulers.py` and control how the
+movement penalty λ evolves over an episode. They are plain callables
+with a fixed three-argument signature:
+
+```python
+def my_scheduler(step, total_steps, gp_model):
+    """
+    Args:
+        step        (int):      Current step index (0-indexed).
+        total_steps (int):      Total episode budget (config.N_STEPS).
+        gp_model    (GPModel):  Current GP belief — available for
+                                uncertainty-aware or adaptive schedules.
+
+    Returns:
+        float: The lambda value to apply at this step.
+    """
+    return ...  # your schedule logic
+```
+
+Two schedulers are provided out of the box:
+
+| Scheduler | Behaviour |
+|---|---|
+| `static_lambda_scheduler` | Returns `config.LAMBDA_COST` at every step — fixed penalty throughout the episode |
+| `budget_decay_lambda_scheduler` | Linearly scales 0 → `config.LAMBDA_COST` — wide early exploration, tightening regularization near the deadline |
+
+To use a custom scheduler, define it in `core/cost_schedulers.py` and
+pass it as `lambda_scheduler=my_scheduler` when registering the agent
+in `core/experiment.py`. The scheduler receives the live `gp_model`
+object at every call, enabling adaptive strategies that react to the
+current state of the posterior (e.g. entropy-based or variance-threshold
+triggers).
 
