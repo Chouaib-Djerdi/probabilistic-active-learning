@@ -10,7 +10,7 @@ from core.metrics import compute_mae, compute_rmse, compute_nlpd
 from core.environment import ScalarFieldEnvironment
 from core.gp_factory import make_gp_model
 from core.agents import (
-    ThompsonSamplingAgent, GPUCBAgent, RandomAgent, MaxVarianceAgent, IVRAgent,
+    ThompsonSamplingAgent, GPUCBAgent, RandomAgent, MaxVarianceAgent, IVRAgent, MutualInformationAgent,
 )
 from core import cost_schedulers
 
@@ -183,6 +183,8 @@ def run_all_experiments():
         (MaxVarianceAgent, 'MaxVariance_BudgetDecay', {**shared_kwargs, 'lambda_scheduler': cost_schedulers.budget_decay_lambda_scheduler}),
         (IVRAgent,         'IVR_Static',              {**shared_kwargs, 'lambda_scheduler': cost_schedulers.static_lambda_scheduler}),
         (IVRAgent,         'IVR_BudgetDecay',         {**shared_kwargs, 'lambda_scheduler': cost_schedulers.budget_decay_lambda_scheduler}),
+        (MutualInformationAgent, 'MI_Static',         {**shared_kwargs, 'lambda_scheduler': cost_schedulers.static_lambda_scheduler}),
+        (MutualInformationAgent, 'MI_BudgetDecay',    {**shared_kwargs, 'lambda_scheduler': cost_schedulers.budget_decay_lambda_scheduler}),
     ]
 
     all_results = {}
@@ -235,6 +237,7 @@ def run_ablation():
         (GPUCBAgent, 'GP_UCB', {'grid_size': config.GRID_SIZE, 'kappa': 2.0}),
         (RandomAgent, 'Random', {'grid_size': config.GRID_SIZE}),
         (IVRAgent, 'IVR', {'grid_size': config.GRID_SIZE}),
+        (MutualInformationAgent, 'MutualInformation', {'grid_size': config.GRID_SIZE}),
     ]
 
     _orig_n_steps     = config.N_STEPS
@@ -272,13 +275,13 @@ def run_ablation():
         config.N_GAUSSIANS = _orig_n_gaussians
 
     # --- Summary table ---
-    w = 108
+    w = 140
     print('\n' + '=' * w)
-    print(f"{'Condition':<18} | {'MaxVar':>14} | {'Thompson':>14} | {'GP-UCB':>14} | {'Random':>14} | {'IVR':>14}")
+    print(f"{'Condition':<18} | {'MaxVar':>14} | {'Thompson':>14} | {'GP-UCB':>14} | {'Random':>14} | {'IVR':>14} | {'MI':>14}")
     print('=' * w)
     for row in ablation_results:
         parts = [f"{row['label']:<18}"]
-        for aname in ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random', 'IVR']:
+        for aname in ['MaxVariance', 'ThompsonSampling', 'GP_UCB', 'Random', 'IVR', 'MutualInformation']:
             a = row['agents'][aname]
             parts.append(f"{a['mean']:.4f} ±{a['std']:.4f}")
         print(' | '.join(parts))

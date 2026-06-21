@@ -21,6 +21,8 @@ _COLORS = {
     'Random':                  '#2ca02c',   # muted green
     'IVR_Static':              '#9467bd',   # muted purple
     'IVR_BudgetDecay':         '#c5b0d5',   # light purple
+    'MI_Static':               '#17becf',   # muted cyan
+    'MI_BudgetDecay':          '#9edae5',   # light cyan
 }
 _LABELS = {
     'MaxVariance_Static':      'Max Var (Static)',
@@ -30,6 +32,8 @@ _LABELS = {
     'Random':                  'Random',
     'IVR_Static':              'IVR (Static)',
     'IVR_BudgetDecay':         'IVR (Decay)',
+    'MI_Static':               'MI (Static)',
+    'MI_BudgetDecay':          'MI (Decay)',
 }
 
 _FALLBACK_COLORS = plt.rcParams['axes.prop_cycle'].by_key()['color']

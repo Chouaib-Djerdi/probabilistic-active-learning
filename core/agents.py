@@ -347,6 +347,74 @@ class IVRAgent(BaseAgent):
         return all_coords[np.argmax(adjusted_scores)]
 
 
+# ======================================================================
+# Mutual Information (MI) agent
+# ======================================================================
+
+class MutualInformationAgent(BaseAgent):
+    """Information-theoretic agent maximizing True Shannon Mutual Information.
+
+    Selects observations based on the strict Krause et al. (2008) formulation:
+        Score_MI(x) = log(sigma_t^2(x) + noise_var) - log(sigma_local^2(x) + noise_var)
+    
+    where sigma_local^2(x) = 1 / [K_prior^-1]_xx represents the uncertainty left 
+    at x if all other locations in the environment were perfectly known. This 
+    forces global information optimization and mitigates boundary traps.
+    """
+
+    def __init__(self, environment, grid_size, lambda_scheduler=None):
+        super().__init__(environment, grid_size, lambda_scheduler)
+        # Cached local variance vector (computed once at the very first step)
+        self.sigma_local_sq = None
+
+    def select_next(self, all_coords, gp_model):
+        """Select the coordinate that maximizes global Mutual Information."""
+        
+        # 1. Fetch current posterior covariance and force dense PyTorch tensor evaluation
+        K_post_lazy = gp_model.get_posterior_covariance(all_coords)
+        K_post = K_post_lazy.to_dense()  # Unpacks GPyTorch LazyTensor securely
+        
+        # Extract current posterior variance at each coordinate: sigma_t^2(x)
+        sigma_t_sq = torch.diagonal(K_post)
+        noise_var = config.NOISE_STD ** 2
+
+        # 2. Compute the static Krause local geometric penalty ONCE at step 0
+        if self.sigma_local_sq is None:
+            # The GP wrapper returns the prior covariance before any observation,
+            # so we can use the public API without reaching into private fields.
+            K_prior = gp_model.get_posterior_covariance(all_coords)
+            
+            # Add a small identity jitter matrix along the diagonal for matrix inversion stability
+            jitter = 1e-6 * torch.eye(K_prior.size(0), device=K_prior.device)
+            K_prior_inv = torch.inverse(K_prior + jitter)
+            
+            # Conditional variance shortcut: 1 / diag(K_prior^-1)
+            self.sigma_local_sq = 1.0 / torch.diagonal(K_prior_inv)
+
+        # 3. Compute True Shannon Mutual Information (Log Scale Variance Ratios)
+        mi_scores = torch.log(sigma_t_sq + noise_var) - torch.log(self.sigma_local_sq + noise_var)
+
+        # 4. Bulletproof Index-Masking: Avoid float hashing issues by using distance thresholds
+        visited_coords = np.array(self.path)
+        # Compute distance matrix between all grid points and all visited points
+        dists_to_visited = np.linalg.norm(all_coords[:, None, :] - visited_coords[None, :, :], axis=2)
+        is_visited = np.any(dists_to_visited < 1e-5, axis=1)
+        
+        unvisited_mask = torch.tensor(~is_visited, dtype=torch.bool, device=K_post.device)
+        
+        # Mask out visited spaces securely using negative infinity
+        mi_scores[~unvisited_mask] = float('-inf')
+
+        # 5. Fallback to CPU NumPy for your BaseAgent scheduler framework
+        scores_np = mi_scores.cpu().numpy()
+
+        # 6. Apply your min-max normalization and spatial travel penalty
+        adjusted_scores = self._apply_movement_cost(scores_np, all_coords, gp_model)
+
+        # Return the coordinate that maximizes the cost-adjusted information gain
+        return all_coords[np.argmax(adjusted_scores)]
+
+
 # ----------------------------------------------------------------------
 # Manual verification — run: python3 agents.py
 # ----------------------------------------------------------------------
@@ -373,6 +441,7 @@ if __name__ == "__main__":
         ("GP-UCB",           GPUCBAgent(env, config.GRID_SIZE)),
         ("Random",           RandomAgent(env, config.GRID_SIZE)),
         ("IVR",              IVRAgent(env, config.GRID_SIZE)),
+        ("MutualInformation", MutualInformationAgent(env, config.GRID_SIZE)),
     ]
 
     for name, agent in agents:
