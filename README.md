@@ -53,6 +53,7 @@ probabilistic-active-learning/
 ├── utils/ ─────────────────────────── # Automation & Architectural MLOps
 │   ├── __init__.py
 │   ├── archive_run.py                # Non-volatile Data & Configuration Archiving
+│   ├── build_lambda_dataset.py       # Step-level offline dataset for learned lambda scheduling
 │   ├── run_sweep.py                  # Multi-Parameter Lambda Constraints Sweeper
 │   └── plot.py                       # Pareto Frontier & Metrics Plotting Engines
 │
@@ -261,4 +262,39 @@ in `core/experiment.py`. The scheduler receives the live `gp_model`
 object at every call, enabling adaptive strategies that react to the
 current state of the posterior (e.g. entropy-based or variance-threshold
 triggers).
+
+### Learned Lambda Scheduler Dataset
+
+The project also includes an offline dataset builder for training a learned,
+step-wise lambda scheduler from many IVR episodes.
+
+Run it with:
+
+```bash
+python utils/build_lambda_dataset.py --steps 200 --seeds 20
+```
+
+The builder creates a fresh environment for each seed, runs IVR as the
+behaviour policy, and writes one CSV row per step to
+`results/data/lambda_dataset.csv` plus a metadata file at
+`results/data/lambda_dataset_meta.json`.
+
+Each row stores the state before action selection, including:
+
+- normalized step index
+- remaining budget ratio
+- cumulative path distance
+- current position `(x, y)` and normalized grid position
+- visited point count and visited ratio
+- posterior mean and posterior uncertainty summaries
+
+The target is a continuous label `best_lambda` in `[0, 1]`. It is produced by
+evaluating a small candidate grid of λ values for the current step, simulating
+the next IVR decision under each candidate, and choosing the λ whose
+one-step outcome gives the best trade-off between reconstruction error,
+posterior uncertainty, and movement cost.
+
+This dataset is the first stage of the learned scheduler pipeline. The next
+stage is a regression model that predicts λ online at each step during an
+episode.
 
