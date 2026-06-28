@@ -58,6 +58,7 @@ POST_ACTION_COLUMNS = [
 
 CSV_COLUMNS = PRE_ACTION_FEATURE_COLUMNS + ["seed"] + POST_ACTION_COLUMNS + ["best_lambda", "best_lambda_score"]
 
+DEFAULT_HORIZON = 3
 
 def _coord_features(position, grid_size):
 	axis = np.linspace(0.0, 1.0, grid_size)
@@ -112,10 +113,17 @@ def _clone_agent_state(agent):
 	return clone
 
 
-def _simulate_lambda_score(agent, gp_model, env, all_coords, lambda_value, alpha=0.25):
+def _simulate_lambda_score(agent, gp_model, env, all_coords, lambda_value, horizon=DEFAULT_HORIZON, alpha=0.25):
+	"""Simulate a fixed-lambda rollout for `horizon` steps and return a scalar score.
+
+	The simulation uses the environment's true field (no observation noise)
+	for deterministic labelling. The score trades off reconstruction error,
+	posterior uncertainty, and total movement across the rollout.
+	"""
 	candidate_agent = _clone_agent_state(agent)
 	candidate_gp = make_gp_model()
 
+	# Copy GP observed state into the simulation clone
 	if getattr(gp_model, "observed_coords", None):
 		candidate_gp.observed_coords = [np.asarray(coord, dtype=float).copy() for coord in gp_model.observed_coords]
 		candidate_gp.observed_values = [float(value) for value in gp_model.observed_values]
@@ -128,32 +136,38 @@ def _simulate_lambda_score(agent, gp_model, env, all_coords, lambda_value, alpha
 		return float(lambda_value)
 
 	candidate_agent.lambda_scheduler = fixed_lambda_scheduler
-	selected_coord = candidate_agent.select_next(all_coords, candidate_gp)
-	movement_distance = float(np.linalg.norm(selected_coord - candidate_agent.current_position))
 
-	flat_index = env._coord_to_index(selected_coord)
-	true_value = float(env.flat_field[flat_index])
-	candidate_gp.update(selected_coord, true_value)
+	total_movement = 0.0
+	# Perform H-step deterministic rollout using true field values
+	for _ in range(int(horizon)):
+		coord = candidate_agent.select_next(all_coords, candidate_gp)
+		prev_pos = candidate_agent.current_position.copy()
+		candidate_agent.move(coord)
+		total_movement += float(np.linalg.norm(coord - prev_pos))
+
+		# Use the noiseless true value for labelling consistency
+		idx = env._coord_to_index(coord)
+		true_value = float(env.flat_field[idx])
+		candidate_gp.update(coord, true_value)
 
 	mean, std = candidate_gp.predict(all_coords)
-	reconstruction_error = float(np.mean(np.abs(mean - env.flat_field)))
+	rmse = float(np.sqrt(((mean - env.flat_field) ** 2).mean()))
 	uncertainty = float(np.mean(std))
 
-	# Lower is better: reconstruction error + uncertainty + travel cost.
-	score = reconstruction_error + 0.25 * uncertainty + alpha * movement_distance
+	score = rmse + 0.25 * uncertainty + alpha * total_movement
 	return float(score)
 
 
-def label_best_lambda(agent, gp_model, env, all_coords, lambda_grid):
+def label_best_lambda(agent, gp_model, env, all_coords, lambda_grid, horizon=DEFAULT_HORIZON):
 	scores = [
-		_simulate_lambda_score(agent, gp_model, env, all_coords, lam)
+		_simulate_lambda_score(agent, gp_model, env, all_coords, lam, horizon=horizon)
 		for lam in lambda_grid
 	]
 	best_index = int(np.argmin(scores))
 	return float(lambda_grid[best_index]), float(scores[best_index])
 
 
-def run_episode_rows(seed, lambda_grid=DEFAULT_LAMBDA_GRID, width_range=None):
+def run_episode_rows(seed, lambda_grid=DEFAULT_LAMBDA_GRID, width_range=None, horizon=DEFAULT_HORIZON):
 	env_kwargs = {} if width_range is None else {"width_range": width_range}
 	print(f"  [seed {seed}] starting episode", flush=True)
 	env = ScalarFieldEnvironment(
@@ -179,7 +193,7 @@ def run_episode_rows(seed, lambda_grid=DEFAULT_LAMBDA_GRID, width_range=None):
 			total_steps=config.N_STEPS,
 			budget_limit=config.N_STEPS,
 		)
-		best_lambda, best_score = label_best_lambda(agent, gp, env, all_coords, lambda_grid)
+		best_lambda, best_score = label_best_lambda(agent, gp, env, all_coords, lambda_grid, horizon=horizon)
 
 		selected_coord = agent.select_next(all_coords, gp)
 		prev_position = agent.current_position.copy()
@@ -206,7 +220,7 @@ def run_episode_rows(seed, lambda_grid=DEFAULT_LAMBDA_GRID, width_range=None):
 	return rows
 
 
-def build_dataset(output_dir=config.DATA_DIR, seeds=None, lambda_grid=DEFAULT_LAMBDA_GRID, width_range=None):
+def build_dataset(output_dir=config.DATA_DIR, seeds=None, lambda_grid=DEFAULT_LAMBDA_GRID, width_range=None, horizon=DEFAULT_HORIZON):
 	os.makedirs(output_dir, exist_ok=True)
 	seed_values = list(range(config.N_SEEDS)) if seeds is None else list(seeds)
 
@@ -214,7 +228,7 @@ def build_dataset(output_dir=config.DATA_DIR, seeds=None, lambda_grid=DEFAULT_LA
 	print(f"Building lambda dataset for {len(seed_values)} episodes...", flush=True)
 	for index, seed in enumerate(seed_values, start=1):
 		print(f"Episode {index}/{len(seed_values)}", flush=True)
-		rows.extend(run_episode_rows(seed, lambda_grid=lambda_grid, width_range=width_range))
+		rows.extend(run_episode_rows(seed, lambda_grid=lambda_grid, width_range=width_range, horizon=horizon))
 
 	if not rows:
 		raise RuntimeError("No rows were generated for the lambda dataset.")
@@ -235,6 +249,7 @@ def build_dataset(output_dir=config.DATA_DIR, seeds=None, lambda_grid=DEFAULT_LA
 		"n_steps": int(config.N_STEPS),
 		"grid_size": int(config.GRID_SIZE),
 		"lambda_grid": [float(x) for x in lambda_grid],
+		"horizon": int(horizon),
 		"behavior_policy": "IVR",
 		"feature_columns": [name for name in fieldnames if name not in {"seed", "best_lambda", "best_lambda_score"}],
 		"training_feature_columns": [name for name in PRE_ACTION_FEATURE_COLUMNS if name in fieldnames],
@@ -256,6 +271,7 @@ def parse_args():
 	parser.add_argument("--seeds", type=int, default=None, help="Number of seeds to collect (defaults to config.N_SEEDS).")
 	parser.add_argument("--steps", type=int, default=None, help="Override config.N_STEPS for dataset collection.")
 	parser.add_argument("--lambda-grid", type=float, nargs="*", default=None, help="Candidate lambda values in [0, 1].")
+	parser.add_argument("--horizon", type=int, default=None, help="Rollout horizon (H) used for label simulation. Defaults to 3.")
 	return parser.parse_args()
 
 
@@ -269,10 +285,12 @@ def main():
 
 		lambda_grid = np.array(args.lambda_grid, dtype=float) if args.lambda_grid else DEFAULT_LAMBDA_GRID
 		seed_values = range(args.seeds) if args.seeds is not None else None
+		horizon = int(args.horizon) if args.horizon is not None else DEFAULT_HORIZON
 		result = build_dataset(
 			output_dir=args.output_dir,
 			seeds=seed_values,
 			lambda_grid=lambda_grid,
+			horizon=horizon,
 		)
 		print(json.dumps(result, indent=2))
 	finally:
