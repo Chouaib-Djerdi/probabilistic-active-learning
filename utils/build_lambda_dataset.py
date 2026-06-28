@@ -27,6 +27,37 @@ from core.gp_factory import make_gp_model
 
 DEFAULT_LAMBDA_GRID = np.linspace(0.0, 1.0, 11)
 
+PRE_ACTION_FEATURE_COLUMNS = [
+	"episode_step",
+	"episode_step_norm",
+	"remaining_budget_ratio",
+	"cumulative_path_distance",
+	"pos_x",
+	"pos_y",
+	"pos_x_norm",
+	"pos_y_norm",
+	"visited_points",
+	"visited_ratio",
+	"posterior_mean_mean",
+	"posterior_std_mean",
+	"posterior_std_max",
+	"posterior_std_std",
+]
+
+POST_ACTION_COLUMNS = [
+	"selected_x",
+	"selected_y",
+	"movement_distance",
+	"obs_noisy",
+	"obs_true",
+	"next_posterior_mean_mean",
+	"next_posterior_std_mean",
+	"next_posterior_std_max",
+	"next_posterior_std_std",
+]
+
+CSV_COLUMNS = PRE_ACTION_FEATURE_COLUMNS + ["seed"] + POST_ACTION_COLUMNS + ["best_lambda", "best_lambda_score"]
+
 
 def _coord_features(position, grid_size):
 	axis = np.linspace(0.0, 1.0, grid_size)
@@ -124,6 +155,7 @@ def label_best_lambda(agent, gp_model, env, all_coords, lambda_grid):
 
 def run_episode_rows(seed, lambda_grid=DEFAULT_LAMBDA_GRID, width_range=None):
 	env_kwargs = {} if width_range is None else {"width_range": width_range}
+	print(f"  [seed {seed}] starting episode", flush=True)
 	env = ScalarFieldEnvironment(
 		grid_size=config.GRID_SIZE,
 		n_gaussians=config.N_GAUSSIANS,
@@ -137,6 +169,8 @@ def run_episode_rows(seed, lambda_grid=DEFAULT_LAMBDA_GRID, width_range=None):
 
 	rows = []
 	for step_index in range(config.N_STEPS):
+		if step_index == 0 or (step_index + 1) % 25 == 0 or step_index + 1 == config.N_STEPS:
+			print(f"  [seed {seed}] step {step_index + 1}/{config.N_STEPS}", flush=True)
 		features = extract_step_features(
 			agent=agent,
 			gp_model=gp,
@@ -167,6 +201,8 @@ def run_episode_rows(seed, lambda_grid=DEFAULT_LAMBDA_GRID, width_range=None):
 		})
 		rows.append(features)
 
+	print(f"  [seed {seed}] finished episode ({len(rows)} rows)", flush=True)
+
 	return rows
 
 
@@ -175,20 +211,23 @@ def build_dataset(output_dir=config.DATA_DIR, seeds=None, lambda_grid=DEFAULT_LA
 	seed_values = list(range(config.N_SEEDS)) if seeds is None else list(seeds)
 
 	rows = []
-	for seed in seed_values:
+	print(f"Building lambda dataset for {len(seed_values)} episodes...", flush=True)
+	for index, seed in enumerate(seed_values, start=1):
+		print(f"Episode {index}/{len(seed_values)}", flush=True)
 		rows.extend(run_episode_rows(seed, lambda_grid=lambda_grid, width_range=width_range))
 
 	if not rows:
 		raise RuntimeError("No rows were generated for the lambda dataset.")
 
-	fieldnames = list(rows[0].keys())
+	fieldnames = CSV_COLUMNS
+	clean_rows = [{name: row[name] for name in fieldnames} for row in rows]
 	csv_path = os.path.join(output_dir, "lambda_dataset.csv")
 	meta_path = os.path.join(output_dir, "lambda_dataset_meta.json")
 
 	with open(csv_path, "w", newline="", encoding="utf-8") as f:
 		writer = csv.DictWriter(f, fieldnames=fieldnames)
 		writer.writeheader()
-		writer.writerows(rows)
+		writer.writerows(clean_rows)
 
 	metadata = {
 		"n_rows": len(rows),
@@ -198,11 +237,15 @@ def build_dataset(output_dir=config.DATA_DIR, seeds=None, lambda_grid=DEFAULT_LA
 		"lambda_grid": [float(x) for x in lambda_grid],
 		"behavior_policy": "IVR",
 		"feature_columns": [name for name in fieldnames if name not in {"seed", "best_lambda", "best_lambda_score"}],
+		"training_feature_columns": [name for name in PRE_ACTION_FEATURE_COLUMNS if name in fieldnames],
 		"label_column": "best_lambda",
 		"score_column": "best_lambda_score",
 	}
 	with open(meta_path, "w", encoding="utf-8") as f:
 		json.dump(metadata, f, indent=2)
+
+	print(f"Saved {len(rows)} rows to {csv_path}", flush=True)
+	print(f"Saved metadata to {meta_path}", flush=True)
 
 	return {"csv_path": csv_path, "meta_path": meta_path, "n_rows": len(rows)}
 

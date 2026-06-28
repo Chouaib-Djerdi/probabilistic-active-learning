@@ -54,6 +54,7 @@ probabilistic-active-learning/
 │   ├── __init__.py
 │   ├── archive_run.py                # Non-volatile Data & Configuration Archiving
 │   ├── build_lambda_dataset.py       # Step-level offline dataset for learned lambda scheduling
+│   ├── train_lambda_model.py         # Baseline regression model for lambda prediction
 │   ├── run_sweep.py                  # Multi-Parameter Lambda Constraints Sweeper
 │   └── plot.py                       # Pareto Frontier & Metrics Plotting Engines
 │
@@ -297,4 +298,22 @@ posterior uncertainty, and movement cost.
 This dataset is the first stage of the learned scheduler pipeline. The next
 stage is a regression model that predicts λ online at each step during an
 episode.
+
+### Train the Lambda Regressor
+
+Once the dataset exists, train the baseline model with:
+
+```bash
+python utils/train_lambda_model.py --dataset results/data/lambda_dataset.csv --model-dir results/lambda_model
+```
+
+The trainer splits episodes by seed so that train, validation, and test do not
+share trajectories. It fits a simple random-forest regressor, clamps
+predictions to `[0, 1]`, and writes the fitted artifact to
+`results/lambda_model/lambda_regressor.pkl` with metrics in
+`results/lambda_model/lambda_regressor_metrics.json`.
+
+Only the pre-action features are used for prediction. Logging-only columns such
+as `selected_x`, `obs_noisy`, and `next_posterior_*` remain in the CSV for
+analysis, but they are excluded from the regressor input set.
 
