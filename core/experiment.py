@@ -167,10 +167,17 @@ def run_experiment(agent_class, agent_name, agent_kwargs):
 
 
 def run_all_experiments():
-    """Run the full comparison: MaxVariance, Thompson Sampling, GP-UCB, and Random.
+    """Run the full scheduler comparison across MaxVariance and IVR agents.
 
-    Each agent is evaluated on ``config.N_SEEDS`` independent environments.
-    Results are saved to ``config.DATA_DIR`` and a summary table is printed.
+    Four cost schedulers are evaluated for each agent:
+        - Static:        fixed λ throughout (baseline)
+        - BudgetDecay:   linearly grows 0 → λ_max (baseline)
+        - EntropyAware:  λ rises as GP posterior uncertainty falls (novel)
+        - MarginalGain:  λ falls when last step was informative, rises otherwise (novel)
+
+    Each agent+scheduler pair is evaluated on ``config.N_SEEDS`` independent
+    environments. Results are saved to ``config.DATA_DIR`` and a summary table
+    is printed.
 
     Returns:
         dict: Keyed by agent name; each value is the dict returned by
@@ -179,10 +186,16 @@ def run_all_experiments():
     shared_kwargs = {'grid_size': config.GRID_SIZE}
 
     agent_configs = [
-        (MaxVarianceAgent, 'MaxVariance_Static',      {**shared_kwargs, 'lambda_scheduler': cost_schedulers.static_lambda_scheduler}),
-        (MaxVarianceAgent, 'MaxVariance_BudgetDecay', {**shared_kwargs, 'lambda_scheduler': cost_schedulers.budget_decay_lambda_scheduler}),
-        (IVRAgent,         'IVR_Static',              {**shared_kwargs, 'lambda_scheduler': cost_schedulers.static_lambda_scheduler}),
-        (IVRAgent,         'IVR_BudgetDecay',         {**shared_kwargs, 'lambda_scheduler': cost_schedulers.budget_decay_lambda_scheduler}),
+        # --- Baselines ---
+        (MaxVarianceAgent, 'MaxVariance_Static',       {**shared_kwargs, 'lambda_scheduler': cost_schedulers.static_lambda_scheduler}),
+        (MaxVarianceAgent, 'MaxVariance_BudgetDecay',  {**shared_kwargs, 'lambda_scheduler': cost_schedulers.budget_decay_lambda_scheduler}),
+        (IVRAgent,         'IVR_Static',               {**shared_kwargs, 'lambda_scheduler': cost_schedulers.static_lambda_scheduler}),
+        (IVRAgent,         'IVR_BudgetDecay',          {**shared_kwargs, 'lambda_scheduler': cost_schedulers.budget_decay_lambda_scheduler}),
+        # --- Novel GP-state-aware schedulers ---
+        (MaxVarianceAgent, 'MaxVariance_EntropyAware', {**shared_kwargs, 'lambda_scheduler': cost_schedulers.entropy_aware_lambda_scheduler}),
+        (MaxVarianceAgent, 'MaxVariance_MarginalGain', {**shared_kwargs, 'lambda_scheduler': cost_schedulers.marginal_gain_lambda_scheduler}),
+        (IVRAgent,         'IVR_EntropyAware',         {**shared_kwargs, 'lambda_scheduler': cost_schedulers.entropy_aware_lambda_scheduler}),
+        (IVRAgent,         'IVR_MarginalGain',         {**shared_kwargs, 'lambda_scheduler': cost_schedulers.marginal_gain_lambda_scheduler}),
     ]
 
     all_results = {}
