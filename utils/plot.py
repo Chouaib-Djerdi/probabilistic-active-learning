@@ -12,24 +12,43 @@ import config
 
 plt.style.use('seaborn-v0_8-whitegrid')
 
-# Consistent colour and display-label mapping for all agents.
+# Consistent colour and display-label mapping for all conditions.
 _COLORS = {
-    'MaxVariance_Static':      '#d62728',   # muted red
-    'MaxVariance_BudgetDecay': '#ff9896',   # light red
-    'ThompsonSampling':        '#1f77b4',   # muted blue
-    'GP_UCB':                  '#ff7f0e',   # muted orange
-    'Random':                  '#2ca02c',   # muted green
-    'IVR_Static':              '#9467bd',   # muted purple
-    'IVR_BudgetDecay':         '#c5b0d5',   # light purple
+    # Static lambda sweep — blue family
+    'IVR_Static_0.0': '#aec7e8',   # very light blue  (no penalty)
+    'IVR_Static_0.2': '#6baed6',   # light blue
+    'IVR_Static_0.5': '#2171b5',   # medium blue
+    'IVR_Static_1.0': '#08306b',   # dark navy        (full penalty)
+    # Time-based baseline — orange
+    'IVR_BudgetDecay':  '#ff7f0e',
+    # GP-state-aware novel schedulers — green family
+    'IVR_EntropyAware': '#2ca02c',  # green
+    'IVR_MarginalGain': '#98df8a',  # light green
+    # Legacy entries kept for backward compatibility
+    'MaxVariance_Static':      '#d62728',
+    'MaxVariance_BudgetDecay': '#ff9896',
+    'ThompsonSampling':        '#1f77b4',
+    'GP_UCB':                  '#ff7f0e',
+    'Random':                  '#2ca02c',
+    'IVR_Static':              '#9467bd',
+    'IVR_BudgetDecay_legacy':  '#c5b0d5',
 }
 _LABELS = {
+    'IVR_Static_0.0': 'IVR  λ=0.0  (no penalty)',
+    'IVR_Static_0.2': 'IVR  λ=0.2',
+    'IVR_Static_0.5': 'IVR  λ=0.5',
+    'IVR_Static_1.0': 'IVR  λ=1.0',
+    'IVR_BudgetDecay':  'IVR  Budget Decay  (time-based)',
+    'IVR_EntropyAware': 'IVR  Entropy-Aware  ★ novel',
+    'IVR_MarginalGain': 'IVR  Marginal Gain  ★ novel',
+    # Legacy
     'MaxVariance_Static':      'Max Var (Static)',
     'MaxVariance_BudgetDecay': 'Max Var (Decay)',
     'ThompsonSampling':        'Thompson Sampling',
     'GP_UCB':                  'GP-UCB',
     'Random':                  'Random',
     'IVR_Static':              'IVR (Static)',
-    'IVR_BudgetDecay':         'IVR (Decay)',
+    'IVR_BudgetDecay_legacy':  'IVR (Decay)',
 }
 
 _FALLBACK_COLORS = plt.rcParams['axes.prop_cycle'].by_key()['color']
@@ -233,6 +252,99 @@ def plot_ablation(ablation_results, save_path):
     plt.close(fig)
 
 
+def plot_scheduler_comparison(results_dict, save_path):
+    """Unified 3-panel figure comparing all IVR scheduler conditions.
+
+    Panels (left to right):
+        1. MAE over time  — reconstruction quality (lower is better)
+        2. NLPD over time — calibration quality   (lower is better)
+        3. Total distance — navigational efficiency bar chart
+
+    All conditions share the same x-axis range and color scheme so the
+    figure can be dropped directly into the thesis.
+    """
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+    steps = np.arange(1, config.N_STEPS + 1)
+
+    # Ordered for the legend: static sweep first, then baselines, then novel.
+    order = [
+        'IVR_Static_0.0', 'IVR_Static_0.2', 'IVR_Static_0.5', 'IVR_Static_1.0',
+        'IVR_BudgetDecay',
+        'IVR_EntropyAware', 'IVR_MarginalGain',
+    ]
+    # Only keep conditions that actually exist in results_dict.
+    present = [k for k in order if k in results_dict]
+
+    # ---- Panel 1: MAE curves ----
+    ax = axes[0]
+    for name in present:
+        res = results_dict[name]
+        mean, std = res['mae_mean'], res['mae_std']
+        n = min(len(steps), len(mean))
+        lw = 2.5 if 'Entropy' in name or 'Marginal' in name else 1.5
+        ls = '-'  if 'Entropy' in name or 'Marginal' in name else '--'
+        ax.plot(steps[:n], mean[:n], color=get_color(name), label=get_label(name),
+                linewidth=lw, linestyle=ls)
+        ax.fill_between(steps[:n], (mean - std)[:n], (mean + std)[:n],
+                        color=get_color(name), alpha=0.10)
+    ax.set_xlabel('Step', fontsize=12)
+    ax.set_ylabel('MAE', fontsize=12)
+    ax.set_title('Reconstruction Quality (MAE)', fontsize=13, fontweight='bold')
+    ax.set_xlim(1, config.N_STEPS)
+
+    # ---- Panel 2: NLPD curves ----
+    ax = axes[1]
+    for name in present:
+        res = results_dict[name]
+        mean, std = res['nlpd_mean'], res['nlpd_std']
+        n = min(len(steps), len(mean))
+        lw = 2.5 if 'Entropy' in name or 'Marginal' in name else 1.5
+        ls = '-'  if 'Entropy' in name or 'Marginal' in name else '--'
+        ax.plot(steps[:n], mean[:n], color=get_color(name), label=get_label(name),
+                linewidth=lw, linestyle=ls)
+        ax.fill_between(steps[:n], (mean - std)[:n], (mean + std)[:n],
+                        color=get_color(name), alpha=0.10)
+    ax.set_xlabel('Step', fontsize=12)
+    ax.set_ylabel('NLPD', fontsize=12)
+    ax.set_title('Calibration Quality (NLPD)', fontsize=13, fontweight='bold')
+    ax.set_xlim(1, config.N_STEPS)
+
+    # ---- Panel 3: Distance bar chart ----
+    ax = axes[2]
+    x = np.arange(len(present))
+    bar_colors = [get_color(n) for n in present]
+    bar_labels  = [get_label(n) for n in present]
+    means = [results_dict[n]['distance_mean'][-1] for n in present]
+    stds  = [results_dict[n]['distance_std'][-1]  for n in present]
+    bars = ax.bar(x, means, color=bar_colors, width=0.55,
+                  yerr=stds, capsize=5,
+                  error_kw=dict(linewidth=1.5, ecolor='#333333'))
+    ax.set_xticks(x)
+    ax.set_xticklabels(bar_labels, fontsize=9, rotation=30, ha='right')
+    ax.set_ylabel('Total Distance Travelled', fontsize=12)
+    ax.set_title('Navigational Efficiency', fontsize=13, fontweight='bold')
+
+    # Single shared legend below all panels.
+    handles = [
+        plt.Line2D([0], [0], color=get_color(n), linewidth=2,
+                   linestyle='-' if 'Entropy' in n or 'Marginal' in n else '--',
+                   label=get_label(n))
+        for n in present
+    ]
+    fig.legend(handles=handles, loc='lower center', ncol=4,
+               fontsize=10, bbox_to_anchor=(0.5, -0.12))
+
+    fig.suptitle(
+        'IVR Agent — Cost Scheduler Comparison\n'
+        f'(N_STEPS={config.N_STEPS}, N_SEEDS={config.N_SEEDS}, '
+        f'Grid={config.GRID_SIZE}\u00d7{config.GRID_SIZE})',
+        fontsize=14, fontweight='bold', y=1.02,
+    )
+    fig.tight_layout()
+    fig.savefig(save_path, dpi=150, bbox_inches='tight')
+    plt.close(fig)
+
+
 # ======================================================================
 # Master figure generator
 # ======================================================================
@@ -256,6 +368,9 @@ def generate_all_figures(results_dict, environment_sample):
 
     # --- Bar charts ---
     _save('distance_comparison.png', plot_distance_comparison, results_dict)
+
+    # --- Unified scheduler comparison (IVR branch) ---
+    _save('scheduler_comparison.png', plot_scheduler_comparison, results_dict)
 
     # --- Episode-level figures from the first available agent run ---
     agent_names = list(results_dict.keys())
